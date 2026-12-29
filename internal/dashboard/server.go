@@ -1,0 +1,235 @@
+package dashboard
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+)
+
+// StatusPayload holds the JSON telemetry snapshot returned by /api/status.
+type StatusPayload struct {
+	Version      string        `json:"version"`
+	Profile      byte          `json:"profile"`
+	BalancedID   byte          `json:"balanced_id"`
+	GameShift    bool          `json:"gameshift"`
+	ReadOnly     bool          `json:"read_only"`
+	HasBoost     bool          `json:"has_boost"`
+	HasGameShift bool          `json:"has_gameshift"`
+	Fans         []hal.Fan     `json:"fans"`
+	Sensors      []hal.Sensor  `json:"sensors"`
+	Profiles     []hal.Profile `json:"profiles"`
+	Temps        map[byte]int  `json:"temps"`
+	RPMs         map[byte]int  `json:"rpms"`
+	Boosts       map[byte]byte `json:"boosts"`
+}
+
+// Controller decouples the local HTTP dashboard from Windows or Linux backends.
+type Controller interface {
+	Caps() hal.Capabilities
+	Status() (StatusPayload, error)
+	SetProfile(id byte) error
+	ToggleGMode() (bool, error)
+	Reset() error
+}
+
+// Server serves the local dashboard on 127.0.0.1 with a random per-session token.
+type Server struct {
+	ctrl     Controller
+	limiter  *core.Limiter
+	listener net.Listener
+	httpSrv  *http.Server
+	addr     string
+	token    string
+	done     chan struct{}
+	once     sync.Once
+}
+
+func NewServer(ctrl Controller) (*Server, error) {
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		ctrl:     ctrl,
+		limiter:  core.NewLimiter(nil),
+		listener: ln,
+		addr:     ln.Addr().String(),
+		token:    hex.EncodeToString(tokenBytes),
+		done:     make(chan struct{}),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/gmode", s.handleGMode)
+	mux.HandleFunc("/api/reset", s.handleReset)
+	s.httpSrv = &http.Server{Handler: s.securityMiddleware(s.authMiddleware(mux))}
+	return s, nil
+}
+
+func (s *Server) Addr() string  { return s.addr }
+func (s *Server) Token() string { return s.token }
+func (s *Server) URL() string   { return fmt.Sprintf("http://%s/?token=%s", s.addr, s.token) }
+
+func (s *Server) Start() {
+	go func() {
+		defer s.once.Do(func() { close(s.done) })
+		_ = s.httpSrv.Serve(s.listener)
+	}()
+}
+
+func (s *Server) Close() error {
+	err := s.httpSrv.Close()
+	<-s.done
+	return err
+}
+
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	expectedOrigin := "http://" + s.addr
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+
+		if r.Host != s.addr {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if origin != "" && origin != expectedOrigin {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && origin != expectedOrigin {
+			http.Error(w, "missing or invalid origin", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var supplied string
+		if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {
+			supplied = r.Header.Get("X-G15Ctrl-Token")
+		} else {
+			supplied = r.URL.Query().Get("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(supplied), []byte(s.token)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("G15Ctrl Dashboard"))
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	st, err := s.ctrl.Status()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.limiter.AllowWrite(); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return
+	}
+	var body struct {
+		ID byte `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if err := core.ValidateProfile(s.ctrl.Caps(), body.ID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if body.ID == hal.ProfileGMode {
+		if err := s.limiter.AllowGMode(); err != nil {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+			return
+		}
+		entered, err := s.ctrl.ToggleGMode()
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		s.limiter.RecordGMode()
+		s.limiter.RecordWrite()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+		return
+	}
+	if err := s.ctrl.SetProfile(body.ID); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.RecordWrite()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": body.ID})
+}
+
+func (s *Server) handleGMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.limiter.AllowGMode(); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return
+	}
+	entered, err := s.ctrl.ToggleGMode()
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.RecordGMode()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+}
+
+// handleReset bypasses all rate limits per safety invariant #10.
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.ctrl.Reset(); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
