@@ -133,3 +133,11 @@ func (r *AWCCReader) ReadBoost(fanID byte) (byte, error) {
 	}
 	return byte(v & 0xFF), nil
 }
+
+func (r *AWCCReader) ReadGameShift() (bool, error) {
+	v, err := r.inv.Call(MethodGameShiftStatus, 0x02, 0, 0)
+	if err != nil {
+		return false, err
+	}
+	return v != 0, nil
+}

@@ -78,3 +78,19 @@ func TestAWCCReaderReadings(t *testing.T) {
 		t.Fatalf("ReadBoost = (%d, %v), want (40, nil)", b, err)
 	}
 }
+
+func TestAWCCReaderGameShift(t *testing.T) {
+	off := NewAWCCReader(fakeAWCC(map[string]map[uint32]uint32{
+		MethodGameShiftStatus: {EncodeArg2(0x02, 0, 0): 0},
+	}))
+	if gs, err := off.ReadGameShift(); err != nil || gs {
+		t.Fatalf("expected (false, nil), got (%v, %v)", gs, err)
+	}
+
+	on := NewAWCCReader(fakeAWCC(map[string]map[uint32]uint32{
+		MethodGameShiftStatus: {EncodeArg2(0x02, 0, 0): 1},
+	}))
+	if gs, err := on.ReadGameShift(); err != nil || !gs {
+		t.Fatalf("expected (true, nil), got (%v, %v)", gs, err)
+	}
+}
