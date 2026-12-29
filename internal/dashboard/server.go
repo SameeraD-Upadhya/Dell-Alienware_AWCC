@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 )
 
@@ -42,6 +43,7 @@ type Controller interface {
 // Server serves the local dashboard on 127.0.0.1 with a random per-session token.
 type Server struct {
 	ctrl     Controller
+	limiter  *core.Limiter
 	listener net.Listener
 	httpSrv  *http.Server
 	addr     string
@@ -61,6 +63,7 @@ func NewServer(ctrl Controller) (*Server, error) {
 	}
 	s := &Server{
 		ctrl:     ctrl,
+		limiter:  core.NewLimiter(nil),
 		listener: ln,
 		addr:     ln.Addr().String(),
 		token:    hex.EncodeToString(tokenBytes),
@@ -69,6 +72,9 @@ func NewServer(ctrl Controller) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/profile", s.handleProfile)
+	mux.HandleFunc("/api/gmode", s.handleGMode)
+	mux.HandleFunc("/api/reset", s.handleReset)
 	s.httpSrv = &http.Server{Handler: s.securityMiddleware(s.authMiddleware(mux))}
 	return s, nil
 }
@@ -146,6 +152,80 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.limiter.AllowWrite(); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return
+	}
+	var body struct {
+		ID byte `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if err := core.ValidateProfile(s.ctrl.Caps(), body.ID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if body.ID == hal.ProfileGMode {
+		if err := s.limiter.AllowGMode(); err != nil {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+			return
+		}
+		entered, err := s.ctrl.ToggleGMode()
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		s.limiter.RecordGMode()
+		s.limiter.RecordWrite()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+		return
+	}
+	if err := s.ctrl.SetProfile(body.ID); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.RecordWrite()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": body.ID})
+}
+
+func (s *Server) handleGMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.limiter.AllowGMode(); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return
+	}
+	entered, err := s.ctrl.ToggleGMode()
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.RecordGMode()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+}
+
+// handleReset bypasses all rate limits per safety invariant #10.
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.ctrl.Reset(); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -173,3 +173,58 @@ func TestServerStatusEndpoint(t *testing.T) {
 		t.Fatalf("unexpected status payload: %+v", st)
 	}
 }
+
+func TestServerControlEndpointsAndRateLimit(t *testing.T) {
+	fc := newFakeController()
+	srv, err := NewServer(fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	post := func(path, body string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, "http://"+srv.Addr()+path, strings.NewReader(body))
+		req.Header.Set("Origin", "http://"+srv.Addr())
+		req.Header.Set("X-G15Ctrl-Token", srv.Token())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Valid profile switch.
+	r := post("/api/profile", `{"id":161}`) // 0xA1
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || fc.profile != 0xA1 {
+		t.Fatalf("profile switch: status=%d profile=0x%02X", r.StatusCode, fc.profile)
+	}
+
+	// Immediate second write is rate limited (429).
+	r = post("/api/profile", `{"id":160}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on rapid profile write, got %d", r.StatusCode)
+	}
+
+	// G-Mode toggle succeeds, second immediate toggle hits 3s cooldown (429).
+	r = post("/api/gmode", `{}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || !fc.gs {
+		t.Fatalf("gmode toggle: status=%d gs=%t", r.StatusCode, fc.gs)
+	}
+	r = post("/api/gmode", `{}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on rapid gmode toggle, got %d", r.StatusCode)
+	}
+
+	// Reset always bypasses rate limit.
+	r = post("/api/reset", `{}`)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK || fc.resets != 1 || fc.profile != 0xA0 || fc.gs {
+		t.Fatalf("reset failed: status=%d resets=%d prof=0x%02X gs=%t", r.StatusCode, fc.resets, fc.profile, fc.gs)
+	}
+}
