@@ -7,14 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 )
 
 type Config struct {
-	FailsafeCPUC           int  `json:"failsafe_cpu_c"`
-	FailsafeGPUC           int  `json:"failsafe_gpu_c"`
-	FailsafeReleaseOffsetC int  `json:"failsafe_release_offset_c"`
-	GModeKeyCode           int  `json:"gmode_key_code"`
-	StartAtLogon           bool `json:"start_at_logon"`
+	FailsafeCPUC           int        `json:"failsafe_cpu_c"`
+	FailsafeGPUC           int        `json:"failsafe_gpu_c"`
+	FailsafeReleaseOffsetC int        `json:"failsafe_release_offset_c"`
+	GModeKeyCode           int        `json:"gmode_key_code"`
+	StartAtLogon           bool       `json:"start_at_logon"`
+	Curve                  core.Curve `json:"curve"`
 }
 
 func Default() Config {
@@ -24,6 +27,7 @@ func Default() Config {
 		FailsafeReleaseOffsetC: 8,
 		GModeKeyCode:           0, // 0 selects platform default (0x80 Windows, 701 Linux)
 		StartAtLogon:           false,
+		Curve:                  core.DefaultCurve(),
 	}
 }
 
@@ -51,6 +55,11 @@ func (c Config) Validate() error {
 	}
 	if c.GModeKeyCode < 0 {
 		return fmt.Errorf("gmode_key_code %d must be non-negative", c.GModeKeyCode)
+	}
+	if len(c.Curve.Points) > 0 {
+		if err := c.Curve.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -30,6 +30,9 @@ type Service struct {
 	pollInterval time.Duration
 	awccCheck    func() (string, bool, error)
 	logf         func(format string, args ...any)
+	curveLoop    *core.CurveLoop
+	failsafe     *core.Failsafe
+	savedFS      hal.Snapshot
 
 	mu     sync.RWMutex
 	latest Status
@@ -59,6 +62,8 @@ func NewService(
 		pollInterval: pollInterval,
 		awccCheck:    awccCheck,
 		logf:         logf,
+		curveLoop:    core.NewCurveLoop(core.DefaultCurve(), caps, nil),
+		failsafe:     core.NewFailsafe(95, 87, 8, core.DefaultFailsafeHold, nil),
 		latest: Status{
 			Temps:  make(map[byte]int),
 			RPMs:   make(map[byte]int),
@@ -71,6 +76,33 @@ func (s *Service) Backend() hal.Backend   { return s.backend }
 func (s *Service) Caps() hal.Capabilities { return s.caps }
 func (s *Service) Machine() *core.Machine { return s.machine }
 func (s *Service) Limiter() *core.Limiter { return s.limiter }
+
+func (s *Service) ConfigureThermal(curve core.Curve, cpuLimit, gpuLimit, releaseOffset int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := curve.Validate(); err == nil {
+		_ = s.curveLoop.SetCurve(curve)
+	}
+	s.failsafe = core.NewFailsafe(cpuLimit, gpuLimit, releaseOffset, core.DefaultFailsafeHold, nil)
+}
+
+func (s *Service) GetCurve() core.Curve {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.curveLoop.Curve()
+}
+
+func (s *Service) SetCurve(c core.Curve) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.curveLoop.SetCurve(c)
+}
+
+func (s *Service) FailsafeLimits() (cpuC, gpuC, releaseOffset int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.failsafe.Limits()
+}
 
 func (s *Service) LatestStatus() Status {
 	s.mu.RLock()
@@ -175,6 +207,65 @@ func (s *Service) pollOnce() {
 	s.mu.Lock()
 	s.latest = st
 	s.mu.Unlock()
+
+	if s.machine.State() != core.StateReadOnly && len(s.caps.Sensors) > 0 {
+		s.stepThermal(st.Temps)
+	}
+}
+
+func (s *Service) stepThermal(rawTemps map[byte]int) {
+	var cpuC, gpuC int
+	if len(s.caps.Sensors) >= 1 {
+		cpuC = rawTemps[s.caps.Sensors[0].ID]
+	}
+	if len(s.caps.Sensors) >= 2 {
+		gpuC = rawTemps[s.caps.Sensors[1].ID]
+	}
+
+	s.mu.Lock()
+	engage, release := s.failsafe.Evaluate(cpuC, gpuC)
+	s.mu.Unlock()
+
+	if engage {
+		s.logf("thermal failsafe engaged (cpu=%dC gpu=%dC); entering G-Mode", cpuC, gpuC)
+		saved, err := core.EnterGMode(s.backend, s.caps, s.limiter, true)
+		if err != nil {
+			s.logf("failsafe EnterGMode error: %v", err)
+			return
+		}
+		s.savedFS = saved
+		_ = s.machine.Transition(core.StateFailsafe)
+		return
+	}
+	if release {
+		s.logf("thermal failsafe released (cpu=%dC gpu=%dC)", cpuC, gpuC)
+		if err := core.ExitGMode(s.backend, s.caps, s.savedFS, s.limiter, true); err != nil {
+			s.logf("failsafe ExitGMode error: %v", err)
+		}
+		_ = s.machine.Transition(core.StateSafeAuto)
+		return
+	}
+
+	if s.machine.State() == core.StateFailsafe {
+		return
+	}
+
+	s.mu.Lock()
+	applied, stale, err := s.curveLoop.Step(s.backend, s.caps, rawTemps)
+	s.mu.Unlock()
+	if err != nil {
+		s.logf("curve loop error: %v", err)
+		return
+	}
+	if stale {
+		s.logf("stale sensors; reset to safe auto")
+		_ = s.machine.Transition(core.StateSafeAuto)
+		s.machine.MarkClean()
+		return
+	}
+	if len(applied) > 0 {
+		_ = s.machine.Transition(core.StateCustomBoost)
+	}
 }
 
 func (s *Service) HandleSuspend() {

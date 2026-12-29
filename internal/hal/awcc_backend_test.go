@@ -29,16 +29,52 @@ func TestAWCCBackendSetProfile(t *testing.T) {
 		t.Fatalf("unexpected call: %s 0x%08X", gotMethod, gotArg2)
 	}
 
-	if err := b.SetBoost(0x32, 100); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("expected ErrUnsupported for SetBoost, got %v", err)
-	}
-
 	b.SetReadOnly(true)
 	if err := b.SetProfile(0xA0); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("expected ErrReadOnly, got %v", err)
 	}
+	if err := b.SetBoost(0x32, 100); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("expected ErrReadOnly for SetBoost, got %v", err)
+	}
 	if err := b.ToggleGameShift(); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("expected ErrReadOnly for ToggleGameShift, got %v", err)
+	}
+}
+
+func TestAWCCBackendSetBoost(t *testing.T) {
+	boosts := map[byte]byte{0x32: 0}
+	b := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
+		op := byte(arg2 & 0xFF)
+		a1 := byte((arg2 >> 8) & 0xFF)
+		a2 := byte((arg2 >> 16) & 0xFF)
+		if method == MethodThermalControl && op == 0x02 {
+			boosts[a1] = a2
+			return 0, nil
+		}
+		if method == MethodThermalInfo && op == 0x0C {
+			return uint32(boosts[a1]), nil
+		}
+		return 0xFFFFFFFF, nil
+	}, nil)
+
+	if err := b.SetBoost(0x32, 60); err != nil {
+		t.Fatalf("SetBoost: %v", err)
+	}
+	if boosts[0x32] != 60 {
+		t.Fatalf("expected boost 60, got %d", boosts[0x32])
+	}
+
+	stuck := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
+		if method == MethodThermalControl {
+			return 0, nil
+		}
+		if method == MethodThermalInfo {
+			return 0, nil
+		}
+		return 0xFFFFFFFF, nil
+	}, nil)
+	if err := stuck.SetBoost(0x32, 60); err == nil {
+		t.Fatal("expected read-back mismatch error")
 	}
 }
 

@@ -6,10 +6,10 @@ const MethodThermalControl = "Thermal_Control"
 
 // writeAllowlist is the compile-time allowlist for AWCC WMI write calls.
 // Forbidden methods (FWUpdateGPIOtoggle, MemoryOCControl) are never included.
-// Fan boost (Thermal_Control 0x02) is deferred until Phase 7.
 var writeAllowlist = map[string]map[byte]bool{
 	MethodThermalControl: {
 		0x01: true, // set active profile a1
+		0x02: true, // set fan a1 boost to a2 (0..255)
 	},
 	MethodGameShiftStatus: {
 		0x01: true, // toggle Game Shift
