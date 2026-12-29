@@ -77,8 +77,20 @@ func commands() []command {
 	}
 }
 
+var noArgRunner = runDefaultNoArgs
+
+func runDefaultNoArgs(out, errOut io.Writer) int {
+	if detachIfStandaloneConsole() {
+		return runTrayCmd([]string{"--open"}, out, errOut)
+	}
+	return runTrayCmd(nil, out, errOut)
+}
+
 func dispatch(args []string, out, errOut io.Writer) int {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 {
+		return noArgRunner(out, errOut)
+	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printUsage(out)
 		return 0
 	}
