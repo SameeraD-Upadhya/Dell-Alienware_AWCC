@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        shell: bash
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -count=1 ./...
+      - name: Cross-build Windows amd64
+        shell: bash
+        run: GOOS=windows GOARCH=amd64 go build -o dist/g15ctrl-windows-amd64.exe ./cmd/g15ctrl
+      - name: Cross-build Linux amd64
+        shell: bash
+        run: GOOS=linux GOARCH=amd64 go build -o dist/g15ctrl-linux-amd64 ./cmd/g15ctrl
