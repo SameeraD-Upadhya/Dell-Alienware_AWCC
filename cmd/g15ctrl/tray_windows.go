@@ -192,30 +192,40 @@ func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (
 		return func() {}, nil
 	}
 
-	stopKey, err := hotkey.ListenWindows(vk, func() {
-		entered, toggled, err := wb.ctrl.HandlePress()
-		if err != nil {
-			logf("gmode hotkey error: %v", err)
-			return
-		}
-		if toggled {
-			label := "Balanced"
-			if entered {
-				label = "G-Mode"
-			}
-			title, body := tray.FormatModeNotification(label, entered)
-			tray.Notify(title, body)
-			app.Refresh()
-		}
-	})
-	if err != nil {
-		logf("warning: %v", err)
-		stopKey = func() {}
-	}
-
 	stopShutdown := safety.WatchShutdown(func() {
 		app.Quit()
 	})
+
+	stopKey := func() {}
+	if _, awccRunning, err := awccCheck(); wb.svc.Machine().State() == core.StateReadOnly || (err == nil && awccRunning) {
+		logf("AWCC running; skipping global hotkey registration")
+	} else {
+		fn, err := hotkey.ListenWindows(vk, func() {
+			entered, toggled, err := wb.ctrl.HandlePress()
+			if err != nil {
+				logf("gmode hotkey error: %v", err)
+				return
+			}
+			if toggled {
+				label := "Balanced"
+				if entered {
+					label = "G-Mode"
+				}
+				title, body := tray.FormatModeNotification(label, entered)
+				tray.Notify(title, body)
+				app.Refresh()
+			}
+		})
+		if err != nil {
+			logf("warning: %v", err)
+		} else {
+			stopKey = fn
+			wb.svc.SetOnReadOnly(func() {
+				logf("AWCC detected; releasing global hotkey")
+				stopKey()
+			})
+		}
+	}
 
 	return func() {
 		stopShutdown()
