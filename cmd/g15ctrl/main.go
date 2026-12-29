@@ -49,6 +49,11 @@ func commands() []command {
 			desc: "Reset fans and profile to safe Balanced auto",
 			run:  runResetCmd,
 		},
+		{
+			name: "watchdog",
+			desc: "Wait on parent process and reset to safe state on crash",
+			run:  runWatchdogCmd,
+		},
 	}
 }
 
