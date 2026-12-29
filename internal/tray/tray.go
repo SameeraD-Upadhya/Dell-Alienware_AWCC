@@ -168,6 +168,10 @@ func (a *App) onReady() {
 					return
 				case <-item.ClickedCh:
 					if err := a.backend.SetProfile(pid); err == nil {
+						if a.onNotify != nil {
+							title, body := FormatModeNotification(label, false)
+							a.onNotify(title, body)
+						}
 						a.Refresh()
 					}
 				}
@@ -183,7 +187,15 @@ func (a *App) onReady() {
 			case <-a.stopCh:
 				return
 			case <-mGMode.ClickedCh:
-				if _, err := a.backend.ToggleGMode(); err == nil {
+				if entered, err := a.backend.ToggleGMode(); err == nil {
+					if a.onNotify != nil {
+						label := profileLabel(caps, caps.BalancedID)
+						if entered {
+							label = "G-Mode"
+						}
+						title, body := FormatModeNotification(label, entered)
+						a.onNotify(title, body)
+					}
 					a.Refresh()
 				}
 			}
@@ -199,6 +211,10 @@ func (a *App) onReady() {
 				return
 			case <-mReset.ClickedCh:
 				if err := a.backend.Reset(); err == nil {
+					if a.onNotify != nil {
+						title, body := FormatModeNotification(profileLabel(caps, caps.BalancedID), false)
+						a.onNotify(title, body)
+					}
 					a.Refresh()
 				}
 			}
