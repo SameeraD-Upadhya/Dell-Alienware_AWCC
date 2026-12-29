@@ -113,7 +113,7 @@ Endpoints: `GET /api/status` · `POST /api/profile` (rate-limited) · `POST /api
 
 ### Windows (Portable)
 
-Extract `g15ctrl-<version>-windows-amd64.zip` to any folder. The embedded manifest requests UAC elevation (`requireAdministrator`).
+Extract `g15ctrl-<version>-windows-amd64.zip` to any folder. The embedded manifest requests UAC elevation (`requireAdministrator`). Double-clicking `g15ctrl.exe` starts the tray applet cleanly without leaving a console window and opens the local dashboard automatically.
 
 ```powershell
 # Launch system tray (watchdog, power monitor, F17 hotkey, and dashboard launcher)

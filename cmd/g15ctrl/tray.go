@@ -1,13 +1,21 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/tray"
 )
 
-func runTrayCmd(_ []string, out, errOut io.Writer) int {
+func runTrayCmd(args []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("tray", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	autoOpen := fs.Bool("open", false, "Open dashboard in default browser on launch")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(out, format+"\n", args...)
 	}
@@ -29,6 +37,10 @@ func runTrayCmd(_ []string, out, errOut io.Writer) int {
 		return 1
 	}
 	defer stopHooks()
+
+	if *autoOpen {
+		go launcher.Open()
+	}
 
 	app.Run()
 	return 0
