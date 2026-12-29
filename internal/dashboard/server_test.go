@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 )
 
@@ -15,6 +16,7 @@ type fakeController struct {
 	profile byte
 	gs      bool
 	resets  int
+	curve   core.Curve
 }
 
 func newFakeController() *fakeController {
@@ -27,6 +29,7 @@ func newFakeController() *fakeController {
 			HasBoost:   true,
 		},
 		profile: 0xA0,
+		curve:   core.DefaultCurve(),
 	}
 }
 
@@ -62,6 +65,9 @@ func (f *fakeController) Reset() error {
 	f.gs = false
 	return nil
 }
+func (f *fakeController) GetCurve() core.Curve            { return f.curve }
+func (f *fakeController) SetCurve(c core.Curve) error     { f.curve = c; return nil }
+func (f *fakeController) FailsafeLimits() (int, int, int) { return 95, 87, 8 }
 
 func TestServerLoopbackAndToken(t *testing.T) {
 	srv, err := NewServer(newFakeController())
@@ -242,5 +248,49 @@ func TestServerIdleShutdown(t *testing.T) {
 	case <-time.After(1 * time.Second):
 		_ = srv.Close()
 		t.Fatal("expected dashboard server to shut down after idle timeout")
+	}
+}
+
+func TestServerCurveEndpoint(t *testing.T) {
+	fc := newFakeController()
+	srv, err := NewServer(fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+srv.Addr()+"/api/curve", nil)
+	req.Header.Set("X-G15Ctrl-Token", srv.Token())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/curve: got %d, want 200", resp.StatusCode)
+	}
+
+	postCurve := func(body string) int {
+		r, _ := http.NewRequest(http.MethodPost, "http://"+srv.Addr()+"/api/curve", strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+srv.Addr())
+		r.Header.Set("X-G15Ctrl-Token", srv.Token())
+		r.Header.Set("Content-Type", "application/json")
+		rs, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs.Body.Close()
+		return rs.StatusCode
+	}
+
+	if code := postCurve(`{"enabled":true,"points":[{"temp_c":50,"boost":80},{"temp_c":60,"boost":20}]}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid curve: got %d, want 400", code)
+	}
+	if code := postCurve(`{"enabled":true,"points":[{"temp_c":50,"boost":10},{"temp_c":80,"boost":90}]}`); code != http.StatusOK {
+		t.Fatalf("valid curve: got %d, want 200", code)
+	}
+	if !fc.curve.Enabled || len(fc.curve.Points) != 2 {
+		t.Fatalf("curve not updated: %+v", fc.curve)
 	}
 }

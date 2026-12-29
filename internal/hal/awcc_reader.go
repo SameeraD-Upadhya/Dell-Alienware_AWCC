@@ -1,6 +1,9 @@
 package hal
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 // AWCCReader implements read-only AWCC WMI discovery and telemetry over ReadOnlyInvoker.
 type AWCCReader struct {
@@ -35,7 +38,7 @@ func (r *AWCCReader) Discover() (Capabilities, error) {
 		sensors, _ := r.discoverFanSensors(fanID)
 		caps.Fans = append(caps.Fans, Fan{
 			ID:      fanID,
-			Name:    fmt.Sprintf("Fan 0x%02X", fanID),
+			Name:    awccFanName(fanID, sensors),
 			Sensors: sensors,
 		})
 	}
@@ -49,7 +52,7 @@ func (r *AWCCReader) Discover() (Capabilities, error) {
 		sensorID := byte(id & 0xFF)
 		caps.Sensors = append(caps.Sensors, Sensor{
 			ID:   sensorID,
-			Name: fmt.Sprintf("Sensor 0x%02X", sensorID),
+			Name: awccSensorName(sensorID),
 		})
 	}
 
@@ -65,9 +68,12 @@ func (r *AWCCReader) Discover() (Capabilities, error) {
 		pid := byte(id & 0xFF)
 		caps.Profiles = append(caps.Profiles, Profile{
 			ID:   pid,
-			Name: fmt.Sprintf("Profile 0x%02X", pid),
+			Name: awccProfileName(pid),
 		})
 	}
+	sort.SliceStable(caps.Profiles, func(i, j int) bool {
+		return awccProfileOrder(caps.Profiles[i].ID) < awccProfileOrder(caps.Profiles[j].ID)
+	})
 
 	if bal, err := r.inv.Call(MethodThermalInfo, 0x0A, 0, 0); err == nil {
 		caps.BalancedID = byte(bal & 0xFF)
@@ -140,4 +146,72 @@ func (r *AWCCReader) ReadGameShift() (bool, error) {
 		return false, err
 	}
 	return v != 0, nil
+}
+
+func awccProfileName(id byte) string {
+	switch id {
+	case ProfileCustom:
+		return "Custom"
+	case 0xA5:
+		return "Battery"
+	case 0xA3:
+		return "Quiet"
+	case 0xA0:
+		return "Balanced"
+	case 0xA1:
+		return "Performance"
+	case ProfileGMode:
+		return "G-Mode"
+	default:
+		return fmt.Sprintf("Profile 0x%02X", id)
+	}
+}
+
+func awccProfileOrder(id byte) int {
+	switch id {
+	case 0xA5:
+		return 0 // Battery
+	case 0xA3:
+		return 1 // Quiet
+	case 0xA0:
+		return 2 // Balanced
+	case 0xA1:
+		return 3 // Performance
+	case ProfileCustom:
+		return 4 // Custom
+	case ProfileGMode:
+		return 5 // G-Mode
+	default:
+		return 100
+	}
+}
+
+func awccSensorName(id byte) string {
+	switch id {
+	case 0x01:
+		return "CPU"
+	case 0x06:
+		return "GPU"
+	default:
+		return fmt.Sprintf("Sensor 0x%02X", id)
+	}
+}
+
+func awccFanName(id byte, sensors []byte) string {
+	for _, s := range sensors {
+		if s == 0x01 {
+			return "CPU Fan"
+		}
+		if s == 0x06 {
+			return "GPU Fan"
+		}
+	}
+	switch id {
+	case 0x32:
+		return "CPU Fan"
+	case 0x33:
+		return "GPU Fan"
+	default:
+		return fmt.Sprintf("Fan 0x%02X", id)
+	}
 }

@@ -244,7 +244,7 @@ func profileLabel(caps hal.Capabilities, id byte) string {
 	}
 	for _, p := range caps.Profiles {
 		if p.ID == id {
-			if id == caps.BalancedID {
+			if id == caps.BalancedID && p.Name != "Balanced" {
 				return p.Name + " / Balanced"
 			}
 			return p.Name
