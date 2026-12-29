@@ -1,0 +1,56 @@
+package hal
+
+import "testing"
+
+func fakeAWCC(responses map[string]map[uint32]uint32) WMICaller {
+	return func(method string, arg2 uint32) (uint32, error) {
+		if m, ok := responses[method]; ok {
+			if v, ok := m[arg2]; ok {
+				return v, nil
+			}
+		}
+		return 0xFFFFFFFF, nil
+	}
+}
+
+func TestAWCCReaderDiscover(t *testing.T) {
+	r := NewAWCCReader(fakeAWCC(map[string]map[uint32]uint32{
+		MethodThermalInfo: {
+			EncodeArg2(0x02, 0, 0):    uint32(2) | uint32(2)<<8 | uint32(1)<<16 | uint32(2)<<24,
+			EncodeArg2(0x03, 0, 0):    0x32,
+			EncodeArg2(0x03, 1, 0):    0x33,
+			EncodeArg2(0x03, 2, 0):    0x01,
+			EncodeArg2(0x03, 3, 0):    0x06,
+			EncodeArg2(0x03, 5, 0):    0xA0, // index 4 is unknown
+			EncodeArg2(0x03, 6, 0):    0xAB,
+			EncodeArg2(0x0A, 0, 0):    0xA0,
+			EncodeArg2(0x0C, 0x32, 0): 0,
+		},
+		MethodGetFanSensors: {
+			EncodeArg2(0x01, 0x32, 0): 1,
+			EncodeArg2(0x02, 0x32, 0): 0x01,
+			EncodeArg2(0x01, 0x33, 0): 1,
+			EncodeArg2(0x02, 0x33, 0): 0x06,
+		},
+		MethodGameShiftStatus: {
+			EncodeArg2(0x02, 0, 0): 0,
+		},
+	}))
+
+	caps, err := r.Discover()
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if len(caps.Fans) != 2 || caps.Fans[0].ID != 0x32 || len(caps.Fans[0].Sensors) != 1 || caps.Fans[0].Sensors[0] != 0x01 {
+		t.Fatalf("unexpected fans: %+v", caps.Fans)
+	}
+	if len(caps.Sensors) != 2 || caps.Sensors[1].ID != 0x06 {
+		t.Fatalf("unexpected sensors: %+v", caps.Sensors)
+	}
+	if len(caps.Profiles) != 2 || caps.Profiles[0].ID != 0xA0 || caps.Profiles[1].ID != 0xAB {
+		t.Fatalf("unexpected profiles: %+v", caps.Profiles)
+	}
+	if caps.BalancedID != 0xA0 || !caps.HasBoost || !caps.HasGameShift {
+		t.Fatalf("unexpected caps flags: %+v", caps)
+	}
+}
