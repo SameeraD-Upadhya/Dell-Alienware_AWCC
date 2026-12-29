@@ -50,7 +50,21 @@ func (b *AWCCBackend) ToggleGameShift() error {
 	if b.readOnly {
 		return ErrReadOnly
 	}
-	return ErrUnsupported
+	before, err := b.ReadGameShift()
+	if err != nil {
+		return fmt.Errorf("read gameshift before toggle: %w", err)
+	}
+	if _, err := b.writer.Call(MethodGameShiftStatus, 0x01, 0, 0); err != nil {
+		return err
+	}
+	after, err := b.ReadGameShift()
+	if err != nil {
+		return fmt.Errorf("read gameshift after toggle: %w", err)
+	}
+	if after == before {
+		return fmt.Errorf("gameshift toggle read-back mismatch: remained %t", after)
+	}
+	return nil
 }
 
 func (b *AWCCBackend) Close() error {

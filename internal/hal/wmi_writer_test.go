@@ -12,8 +12,11 @@ func TestWriteInvokerAllowlist(t *testing.T) {
 	if _, err := inv.Call(MethodThermalControl, 0x01, 0xA0, 0x00); err != nil {
 		t.Fatalf("expected Thermal_Control 0x01 allowed, got %v", err)
 	}
-	if called != 1 {
-		t.Fatalf("expected 1 call, got %d", called)
+	if _, err := inv.Call(MethodGameShiftStatus, 0x01, 0x00, 0x00); err != nil {
+		t.Fatalf("expected GameShiftStatus 0x01 allowed, got %v", err)
+	}
+	if called != 2 {
+		t.Fatalf("expected 2 calls, got %d", called)
 	}
 
 	denied := []struct {
@@ -21,8 +24,8 @@ func TestWriteInvokerAllowlist(t *testing.T) {
 		op     byte
 	}{
 		{MethodThermalControl, 0x02},  // boost deferred to Phase 7
-		{MethodGameShiftStatus, 0x01}, // toggle deferred to Commit 31
 		{MethodThermalInfo, 0x04},     // reads go through ReadOnlyInvoker
+		{MethodGameShiftStatus, 0x02}, // read goes through ReadOnlyInvoker
 		{"FWUpdateGPIOtoggle", 0x00},
 		{"MemoryOCControl", 0x00},
 		{"UnknownMethod", 0x01},
@@ -32,7 +35,7 @@ func TestWriteInvokerAllowlist(t *testing.T) {
 			t.Errorf("expected %s op 0x%02X denied", tc.method, tc.op)
 		}
 	}
-	if called != 1 {
-		t.Fatalf("denied write leaked to caller: called=%d, want 1", called)
+	if called != 2 {
+		t.Fatalf("denied write leaked to caller: called=%d, want 2", called)
 	}
 }

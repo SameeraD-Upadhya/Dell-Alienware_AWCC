@@ -32,13 +32,51 @@ func TestAWCCBackendSetProfile(t *testing.T) {
 	if err := b.SetBoost(0x32, 100); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("expected ErrUnsupported for SetBoost, got %v", err)
 	}
-	if err := b.ToggleGameShift(); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("expected ErrUnsupported for ToggleGameShift, got %v", err)
-	}
 
 	b.SetReadOnly(true)
 	if err := b.SetProfile(0xA0); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("expected ErrReadOnly, got %v", err)
+	}
+	if err := b.ToggleGameShift(); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("expected ErrReadOnly for ToggleGameShift, got %v", err)
+	}
+}
+
+func TestAWCCBackendToggleGameShift(t *testing.T) {
+	var gs uint32
+	b := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
+		if method == MethodGameShiftStatus {
+			switch byte(arg2 & 0xFF) {
+			case 0x02:
+				return gs, nil
+			case 0x01:
+				if gs == 0 {
+					gs = 1
+				} else {
+					gs = 0
+				}
+				return 0, nil
+			}
+		}
+		return 0xFFFFFFFF, nil
+	}, nil)
+
+	if err := b.ToggleGameShift(); err != nil {
+		t.Fatalf("ToggleGameShift on: %v", err)
+	}
+	if got, _ := b.ReadGameShift(); !got {
+		t.Fatal("expected GameShift true")
+	}
+
+	// Simulate firmware ignoring toggle.
+	stuck := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
+		if method == MethodGameShiftStatus {
+			return 0, nil
+		}
+		return 0xFFFFFFFF, nil
+	}, nil)
+	if err := stuck.ToggleGameShift(); err == nil {
+		t.Fatal("expected read-back mismatch error when GameShift does not flip")
 	}
 }
 
