@@ -39,11 +39,21 @@ func (b *AWCCBackend) SetProfile(profileID byte) error {
 	return nil
 }
 
-func (b *AWCCBackend) SetBoost(_, _ byte) error {
+func (b *AWCCBackend) SetBoost(fanID, boost byte) error {
 	if b.readOnly {
 		return ErrReadOnly
 	}
-	return ErrUnsupported
+	if _, err := b.writer.Call(MethodThermalControl, 0x02, fanID, boost); err != nil {
+		return err
+	}
+	got, err := b.ReadBoost(fanID)
+	if err != nil {
+		return fmt.Errorf("read back boost for fan 0x%02X: %w", fanID, err)
+	}
+	if got != boost {
+		return fmt.Errorf("boost read-back mismatch for fan 0x%02X: wrote %d, read %d", fanID, boost, got)
+	}
+	return nil
 }
 
 func (b *AWCCBackend) ToggleGameShift() error {
