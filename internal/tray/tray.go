@@ -34,11 +34,12 @@ type Backend interface {
 
 // App manages the system tray icon and menu.
 type App struct {
-	backend   Backend
-	onNotify  func(title, body string)
-	refreshCh chan struct{}
-	stopCh    chan struct{}
-	stopOnce  sync.Once
+	backend         Backend
+	onNotify        func(title, body string)
+	onOpenDashboard func()
+	refreshCh       chan struct{}
+	stopCh          chan struct{}
+	stopOnce        sync.Once
 }
 
 func NewApp(b Backend, onNotify func(title, body string)) *App {
@@ -48,6 +49,11 @@ func NewApp(b Backend, onNotify func(title, body string)) *App {
 		refreshCh: make(chan struct{}, 1),
 		stopCh:    make(chan struct{}),
 	}
+}
+
+// SetOpenDashboard registers the handler for the "Open Dashboard" menu item.
+func (a *App) SetOpenDashboard(fn func()) {
+	a.onOpenDashboard = fn
 }
 
 // Refresh requests an immediate tray icon, tooltip, and menu update.
@@ -203,6 +209,20 @@ func (a *App) onReady() {
 	}()
 
 	systray.AddSeparator()
+	if a.onOpenDashboard != nil {
+		mDash := systray.AddMenuItem("Open Dashboard", "Open local web dashboard")
+		go func() {
+			for {
+				select {
+				case <-a.stopCh:
+					return
+				case <-mDash.ClickedCh:
+					a.onOpenDashboard()
+				}
+			}
+		}()
+	}
+
 	mReset := systray.AddMenuItem("Reset to Safe Auto", "Restore fan boost 0 and Balanced")
 	go func() {
 		for {

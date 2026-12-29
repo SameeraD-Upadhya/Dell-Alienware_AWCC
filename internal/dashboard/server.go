@@ -11,10 +11,13 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 )
+
+const DefaultIdleTimeout = 5 * time.Minute
 
 // StatusPayload holds the JSON telemetry snapshot returned by /api/status.
 type StatusPayload struct {
@@ -44,17 +47,27 @@ type Controller interface {
 
 // Server serves the local dashboard on 127.0.0.1 with a random per-session token.
 type Server struct {
-	ctrl     Controller
-	limiter  *core.Limiter
-	listener net.Listener
-	httpSrv  *http.Server
-	addr     string
-	token    string
-	done     chan struct{}
-	once     sync.Once
+	ctrl        Controller
+	limiter     *core.Limiter
+	listener    net.Listener
+	httpSrv     *http.Server
+	addr        string
+	token       string
+	idleTimeout time.Duration
+	lastMu      sync.Mutex
+	lastActive  time.Time
+	done        chan struct{}
+	once        sync.Once
 }
 
 func NewServer(ctrl Controller) (*Server, error) {
+	return NewServerWithIdle(ctrl, DefaultIdleTimeout)
+}
+
+func NewServerWithIdle(ctrl Controller, idleTimeout time.Duration) (*Server, error) {
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIdleTimeout
+	}
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return nil, err
@@ -64,12 +77,14 @@ func NewServer(ctrl Controller) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{
-		ctrl:     ctrl,
-		limiter:  core.NewLimiter(nil),
-		listener: ln,
-		addr:     ln.Addr().String(),
-		token:    hex.EncodeToString(tokenBytes),
-		done:     make(chan struct{}),
+		ctrl:        ctrl,
+		limiter:     core.NewLimiter(nil),
+		listener:    ln,
+		addr:        ln.Addr().String(),
+		token:       hex.EncodeToString(tokenBytes),
+		idleTimeout: idleTimeout,
+		lastActive:  time.Now(),
+		done:        make(chan struct{}),
 	}
 	staticSub, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -96,6 +111,43 @@ func (s *Server) Start() {
 		defer s.once.Do(func() { close(s.done) })
 		_ = s.httpSrv.Serve(s.listener)
 	}()
+	go s.watchIdle()
+}
+
+func (s *Server) Done() <-chan struct{} {
+	return s.done
+}
+
+func (s *Server) touchActivity() {
+	s.lastMu.Lock()
+	s.lastActive = time.Now()
+	s.lastMu.Unlock()
+}
+
+func (s *Server) watchIdle() {
+	interval := s.idleTimeout / 4
+	if interval < 10*time.Millisecond {
+		interval = 10 * time.Millisecond
+	}
+	if interval > 15*time.Second {
+		interval = 15 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			s.lastMu.Lock()
+			idle := time.Since(s.lastActive)
+			s.lastMu.Unlock()
+			if idle >= s.idleTimeout {
+				_ = s.httpSrv.Close()
+				return
+			}
+		}
+	}
 }
 
 func (s *Server) Close() error {
@@ -144,6 +196,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		s.touchActivity()
 		next.ServeHTTP(w, r)
 	})
 }

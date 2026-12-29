@@ -19,6 +19,10 @@ func runTrayCmd(_ []string, out, errOut io.Writer) int {
 	defer cleanup()
 
 	app := tray.NewApp(b, tray.Notify)
+	launcher := newDashboardLauncher(trayDashboardAdapter{backend: b}, logf)
+	defer launcher.Close()
+	app.SetOpenDashboard(launcher.Open)
+
 	stopHooks, err := attachTrayHooks(app, b, logf)
 	if err != nil {
 		fmt.Fprintf(errOut, "tray hooks: %v\n", err)

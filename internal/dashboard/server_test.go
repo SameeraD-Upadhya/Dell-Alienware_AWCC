@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 )
@@ -226,5 +227,20 @@ func TestServerControlEndpointsAndRateLimit(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != http.StatusOK || fc.resets != 1 || fc.profile != 0xA0 || fc.gs {
 		t.Fatalf("reset failed: status=%d resets=%d prof=0x%02X gs=%t", r.StatusCode, fc.resets, fc.profile, fc.gs)
+	}
+}
+
+func TestServerIdleShutdown(t *testing.T) {
+	srv, err := NewServerWithIdle(newFakeController(), 60*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+
+	select {
+	case <-srv.Done():
+	case <-time.After(1 * time.Second):
+		_ = srv.Close()
+		t.Fatal("expected dashboard server to shut down after idle timeout")
 	}
 }
