@@ -100,3 +100,48 @@ func TestServerLoopbackAndToken(t *testing.T) {
 		t.Fatalf("valid token: got %d, want 200", resp.StatusCode)
 	}
 }
+
+func TestServerHostAndOriginChecks(t *testing.T) {
+	srv, err := NewServer(newFakeController())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	// Forged Host header (DNS rebinding guard).
+	req, _ := http.NewRequest(http.MethodGet, srv.URL(), nil)
+	req.Host = "evil.example"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged Host: got %d, want 403", resp.StatusCode)
+	}
+
+	// Forged Origin header.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL(), nil)
+	req.Header.Set("Origin", "http://evil.example")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("forged Origin: got %d, want 403", resp.StatusCode)
+	}
+
+	// POST without Origin rejected.
+	req, _ = http.NewRequest(http.MethodPost, "http://"+srv.Addr()+"/", nil)
+	req.Header.Set("X-G15Ctrl-Token", srv.Token())
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST without Origin: got %d, want 403", resp.StatusCode)
+	}
+}

@@ -67,7 +67,7 @@ func NewServer(ctrl Controller) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
-	s.httpSrv = &http.Server{Handler: s.authMiddleware(mux)}
+	s.httpSrv = &http.Server{Handler: s.securityMiddleware(s.authMiddleware(mux))}
 	return s, nil
 }
 
@@ -86,6 +86,30 @@ func (s *Server) Close() error {
 	err := s.httpSrv.Close()
 	<-s.done
 	return err
+}
+
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	expectedOrigin := "http://" + s.addr
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+
+		if r.Host != s.addr {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		origin := r.Header.Get("Origin")
+		if origin != "" && origin != expectedOrigin {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && origin != expectedOrigin {
+			http.Error(w, "missing or invalid origin", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
