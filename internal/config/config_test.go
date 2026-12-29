@@ -3,7 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 )
 
 func TestConfigLoadMissingReturnsDefault(t *testing.T) {
@@ -11,7 +14,7 @@ func TestConfigLoadMissingReturnsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load missing: %v", err)
 	}
-	if cfg != Default() {
+	if !reflect.DeepEqual(cfg, Default()) {
 		t.Fatalf("got %+v, want %+v", cfg, Default())
 	}
 }
@@ -24,6 +27,7 @@ func TestConfigSaveAndLoadAtomic(t *testing.T) {
 		FailsafeReleaseOffsetC: 10,
 		GModeKeyCode:           0x80,
 		StartAtLogon:           false,
+		Curve:                  core.DefaultCurve(),
 	}
 	if err := SaveAtomic(path, want); err != nil {
 		t.Fatalf("SaveAtomic: %v", err)
@@ -32,7 +36,7 @@ func TestConfigSaveAndLoadAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }
