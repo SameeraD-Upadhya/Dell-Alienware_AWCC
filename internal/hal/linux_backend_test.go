@@ -53,7 +53,30 @@ func TestLinuxBackendSetProfile(t *testing.T) {
 		t.Fatal("expected error for unknown profile")
 	}
 	if err := b.SetBoost(1, 50); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("expected ErrUnsupported for SetBoost, got %v", err)
+		t.Fatalf("expected ErrUnsupported when fan*_boost absent, got %v", err)
+	}
+}
+
+func TestLinuxBackendSetBoost(t *testing.T) {
+	root := setupLinuxSysfs(t)
+	hw := filepath.Join(root, "class", "hwmon", "hwmon2")
+	if err := os.MkdirAll(hw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hw, "name"), []byte("alienware_wmi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hw, "fan1_boost"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewLinuxBackend(root)
+	if err := b.SetBoost(1, 75); err != nil {
+		t.Fatalf("SetBoost: %v", err)
+	}
+	got, err := b.ReadBoost(1)
+	if err != nil || got != 75 {
+		t.Fatalf("ReadBoost = (%d, %v), want (75, nil)", got, err)
 	}
 }
 

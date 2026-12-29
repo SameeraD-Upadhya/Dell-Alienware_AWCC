@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -176,8 +177,22 @@ func (b *LinuxBackend) SetProfile(profileID byte) error {
 	return nil
 }
 
-func (b *LinuxBackend) SetBoost(_, _ byte) error {
-	return ErrUnsupported
+func (b *LinuxBackend) SetBoost(fanID, boost byte) error {
+	target, ok := b.boosts[fanID]
+	if !ok {
+		return ErrUnsupported
+	}
+	if err := os.WriteFile(target, []byte(strconv.Itoa(int(boost))+"\n"), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", target, err)
+	}
+	got, err := b.ReadBoost(fanID)
+	if err != nil {
+		return fmt.Errorf("read back boost %s: %w", target, err)
+	}
+	if got != boost {
+		return fmt.Errorf("boost read-back mismatch on %s: wrote %d, read %d", target, boost, got)
+	}
+	return nil
 }
 
 func (b *LinuxBackend) ToggleGameShift() error {
