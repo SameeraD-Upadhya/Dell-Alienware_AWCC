@@ -64,6 +64,11 @@ func commands() []command {
 			desc: "Run system tray applet",
 			run:  runTrayCmd,
 		},
+		{
+			name: "autostart",
+			desc: "Manage opt-in start at logon (on, off, status)",
+			run:  runAutostartCmd,
+		},
 	}
 }
 
