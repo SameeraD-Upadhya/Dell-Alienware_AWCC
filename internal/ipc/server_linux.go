@@ -20,9 +20,17 @@ type Server struct {
 	listener net.Listener
 	path     string
 	handler  Handler
+	policy   PeerPolicy
 }
 
 func Listen(socketPath string, handler Handler) (*Server, error) {
+	return ListenWithPolicy(socketPath, PeerPolicy{
+		AllowRoot:   true,
+		AllowedUIDs: map[uint32]bool{uint32(os.Geteuid()): true},
+	}, handler)
+}
+
+func ListenWithPolicy(socketPath string, policy PeerPolicy, handler Handler) (*Server, error) {
 	if socketPath == "" {
 		socketPath = DefaultSocketPath
 	}
@@ -39,7 +47,7 @@ func Listen(socketPath string, handler Handler) (*Server, error) {
 		_ = ln.Close()
 		return nil, err
 	}
-	return &Server{listener: ln, path: socketPath, handler: handler}, nil
+	return &Server{listener: ln, path: socketPath, handler: handler, policy: policy}, nil
 }
 
 func (s *Server) Serve() error {
@@ -58,6 +66,14 @@ func (s *Server) Serve() error {
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(ioTimeout))
+
+	if uc, ok := conn.(*net.UnixConn); ok {
+		uid, gid, _, err := ReadPeerCred(uc)
+		if err != nil || !s.policy.Allow(uid, gid) {
+			_ = WriteJSON(conn, Response{OK: false, Error: "peer credential denied"})
+			return
+		}
+	}
 
 	var req Request
 	if err := ReadJSON(conn, &req); err != nil {
