@@ -11,8 +11,36 @@ import (
 func withMockBackend(t *testing.T, m *hal.Mock) {
 	t.Helper()
 	prev := backendFactory
+	prevAWCC := awccCheck
 	backendFactory = func() (hal.Backend, error) { return m, nil }
-	t.Cleanup(func() { backendFactory = prev })
+	awccCheck = func() (string, bool, error) { return "", false, nil }
+	t.Cleanup(func() {
+		backendFactory = prev
+		awccCheck = prevAWCC
+	})
+}
+
+func TestCLIBlocksWritesWhenAWCCRunning(t *testing.T) {
+	m := hal.NewMock()
+	withMockBackend(t, m)
+	awccCheck = func() (string, bool, error) { return "AWCC.exe", true, nil }
+
+	var out, errOut bytes.Buffer
+	if code := dispatch([]string{"mode", "0xA1"}, &out, &errOut); code == 0 {
+		t.Fatal("expected mode refused when AWCC is running")
+	}
+	if !strings.Contains(errOut.String(), "AWCC.exe") {
+		t.Fatalf("expected AWCC.exe in stderr, got %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := dispatch([]string{"status"}, &out, &errOut); code != 0 {
+		t.Fatalf("status should stay allowed read-only, got %d %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "read-only") {
+		t.Fatalf("expected read-only warning in status, got %q", out.String())
+	}
 }
 
 func TestCLICommands(t *testing.T) {

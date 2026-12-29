@@ -12,7 +12,16 @@ import (
 
 var (
 	backendFactory = openPlatformBackend
+	awccCheck      = core.IsAWCCRunning
 )
+
+func checkWriteAllowed(errOut io.Writer) bool {
+	if name, running, err := awccCheck(); err == nil && running {
+		fmt.Fprintf(errOut, "AWCC is running (%s); staying read-only. Close AWCC before making changes.\n", name)
+		return false
+	}
+	return true
+}
 
 func openBackend() (hal.Backend, error) {
 	return backendFactory()
@@ -30,6 +39,9 @@ func runStatusCmd(_ []string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "discover: %v\n", err)
 		return 1
+	}
+	if name, running, err := awccCheck(); err == nil && running {
+		fmt.Fprintf(out, "warning: AWCC is running (%s); read-only mode\n", name)
 	}
 	prof, err := b.ReadProfile()
 	if err != nil {
@@ -62,6 +74,9 @@ func runStatusCmd(_ []string, out, errOut io.Writer) int {
 func runModeCmd(args []string, out, errOut io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(errOut, "usage: g15ctrl mode <profile-id-or-name>")
+		return 1
+	}
+	if !checkWriteAllowed(errOut) {
 		return 1
 	}
 	b, err := openBackend()
@@ -113,6 +128,9 @@ func runGModeCmd(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "usage: g15ctrl gmode <on|off|toggle>")
 		return 1
 	}
+	if !checkWriteAllowed(errOut) {
+		return 1
+	}
 
 	b, err := openBackend()
 	if err != nil {
@@ -158,6 +176,9 @@ func runGModeCmd(args []string, out, errOut io.Writer) int {
 }
 
 func runResetCmd(_ []string, out, errOut io.Writer) int {
+	if !checkWriteAllowed(errOut) {
+		return 1
+	}
 	b, err := openBackend()
 	if err != nil {
 		fmt.Fprintf(errOut, "open backend: %v\n", err)
