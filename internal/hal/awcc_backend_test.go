@@ -6,12 +6,20 @@ import (
 )
 
 func TestAWCCBackendSetProfile(t *testing.T) {
+	active := byte(0xA0)
 	var gotMethod string
 	var gotArg2 uint32
 	b := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
-		gotMethod = method
-		gotArg2 = arg2
-		return 0, nil
+		if method == MethodThermalControl {
+			gotMethod = method
+			gotArg2 = arg2
+			active = byte((arg2 >> 8) & 0xFF)
+			return 0, nil
+		}
+		if method == MethodThermalInfo && byte(arg2&0xFF) == 0x0B {
+			return uint32(active), nil
+		}
+		return 0xFFFFFFFF, nil
 	}, nil)
 
 	if err := b.SetProfile(0xA1); err != nil {
@@ -31,5 +39,21 @@ func TestAWCCBackendSetProfile(t *testing.T) {
 	b.SetReadOnly(true)
 	if err := b.SetProfile(0xA0); !errors.Is(err, ErrReadOnly) {
 		t.Fatalf("expected ErrReadOnly, got %v", err)
+	}
+}
+
+func TestAWCCBackendSetProfileMismatch(t *testing.T) {
+	b := NewAWCCBackend(func(method string, arg2 uint32) (uint32, error) {
+		if method == MethodThermalControl {
+			return 0, nil
+		}
+		if method == MethodThermalInfo && byte(arg2&0xFF) == 0x0B {
+			return 0xA0, nil // firmware ignored write
+		}
+		return 0xFFFFFFFF, nil
+	}, nil)
+
+	if err := b.SetProfile(0xA5); err == nil {
+		t.Fatal("expected read-back mismatch error")
 	}
 }

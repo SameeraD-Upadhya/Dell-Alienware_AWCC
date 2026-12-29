@@ -1,5 +1,7 @@
 package hal
 
+import "fmt"
+
 // AWCCBackend combines read-only AWCCReader and allowlisted WriteInvoker.
 type AWCCBackend struct {
 	*AWCCReader
@@ -24,8 +26,17 @@ func (b *AWCCBackend) SetProfile(profileID byte) error {
 	if b.readOnly {
 		return ErrReadOnly
 	}
-	_, err := b.writer.Call(MethodThermalControl, 0x01, profileID, 0)
-	return err
+	if _, err := b.writer.Call(MethodThermalControl, 0x01, profileID, 0); err != nil {
+		return err
+	}
+	got, err := b.ReadProfile()
+	if err != nil {
+		return fmt.Errorf("read back profile after setting 0x%02X: %w", profileID, err)
+	}
+	if got != profileID {
+		return fmt.Errorf("profile read-back mismatch: wrote 0x%02X, read 0x%02X", profileID, got)
+	}
+	return nil
 }
 
 func (b *AWCCBackend) SetBoost(_, _ byte) error {
