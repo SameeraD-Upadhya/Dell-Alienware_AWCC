@@ -80,3 +80,36 @@ func TestServiceSuspendAndShutdownReset(t *testing.T) {
 		t.Fatalf("expected shutdown reset, got prof=0x%02X", m.Profile)
 	}
 }
+
+func TestServiceCallsOnReadOnlyCallback(t *testing.T) {
+	m := hal.NewMock()
+	var awccOn atomic.Bool
+	var notified atomic.Int32
+
+	svc := NewService(m, m.Caps, 20*time.Millisecond, func() (string, bool, error) {
+		if awccOn.Load() {
+			return "AWCC.exe", true, nil
+		}
+		return "", false, nil
+	}, nil)
+	svc.SetOnReadOnly(func() {
+		notified.Add(1)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.Start(ctx) }()
+
+	awccOn.Store(true)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && notified.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if notified.Load() != 1 {
+		t.Fatalf("expected onReadOnly callback called once, got %d", notified.Load())
+	}
+}

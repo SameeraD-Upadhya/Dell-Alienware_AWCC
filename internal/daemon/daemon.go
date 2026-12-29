@@ -33,6 +33,7 @@ type Service struct {
 	curveLoop    *core.CurveLoop
 	failsafe     *core.Failsafe
 	savedFS      hal.Snapshot
+	onReadOnly   func()
 
 	mu     sync.RWMutex
 	latest Status
@@ -104,6 +105,23 @@ func (s *Service) FailsafeLimits() (cpuC, gpuC, releaseOffset int) {
 	return s.failsafe.Limits()
 }
 
+// SetOnReadOnly registers a callback invoked when the daemon enters read-only
+// mode due to AWCC conflict detection (used on Windows to release the F17 hotkey).
+func (s *Service) SetOnReadOnly(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onReadOnly = fn
+}
+
+func (s *Service) notifyReadOnly() {
+	s.mu.RLock()
+	fn := s.onReadOnly
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
 func (s *Service) LatestStatus() Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -133,6 +151,7 @@ func (s *Service) Start(ctx context.Context) error {
 	if name, running, err := s.awccCheck(); err == nil && running {
 		s.logf("AWCC detected (%s) at startup; entering read-only mode", name)
 		_ = s.machine.Transition(core.StateReadOnly)
+		s.notifyReadOnly()
 	} else {
 		if err := core.SafeReset(s.backend, s.caps); err != nil {
 			s.logf("startup safe reset error: %v", err)
@@ -172,6 +191,7 @@ func (s *Service) checkAWCC() {
 		s.machine.MarkClean()
 	}
 	_ = s.machine.Transition(core.StateReadOnly)
+	s.notifyReadOnly()
 }
 
 func (s *Service) pollOnce() {
