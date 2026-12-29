@@ -1,0 +1,56 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+var version = "0.1.0-dev"
+
+type command struct {
+	name string
+	desc string
+	run  func(args []string, out, errOut io.Writer) int
+}
+
+func commands() []command {
+	return []command{
+		{
+			name: "version",
+			desc: "Print G15Ctrl version",
+			run: func(_ []string, out, _ io.Writer) int {
+				fmt.Fprintf(out, "g15ctrl %s\n", version)
+				return 0
+			},
+		},
+	}
+}
+
+func dispatch(args []string, out, errOut io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		printUsage(out)
+		return 0
+	}
+	name := args[0]
+	for _, cmd := range commands() {
+		if cmd.name == name {
+			return cmd.run(args[1:], out, errOut)
+		}
+	}
+	fmt.Fprintf(errOut, "unknown command: %s\n", name)
+	printUsage(errOut)
+	return 1
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: g15ctrl <command> [args]")
+	fmt.Fprintln(w, "Commands:")
+	for _, cmd := range commands() {
+		fmt.Fprintf(w, "  %-10s %s\n", cmd.name, cmd.desc)
+	}
+}
+
+func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
+}
