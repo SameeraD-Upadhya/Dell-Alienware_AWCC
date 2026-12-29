@@ -26,6 +26,7 @@ type StatusPayload struct {
 	BalancedID   byte          `json:"balanced_id"`
 	GameShift    bool          `json:"gameshift"`
 	ReadOnly     bool          `json:"read_only"`
+	AWCCProcess  string        `json:"awcc_process,omitempty"`
 	HasBoost     bool          `json:"has_boost"`
 	HasGameShift bool          `json:"has_gameshift"`
 	Fans         []hal.Fan     `json:"fans"`

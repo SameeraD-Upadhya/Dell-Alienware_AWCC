@@ -15,12 +15,13 @@ const pollInterval = 2 * time.Second
 
 // StatusView holds the latest readings displayed by the tray applet.
 type StatusView struct {
-	Profile   byte
-	GameShift bool
-	ReadOnly  bool
-	Temps     map[byte]int
-	RPMs      map[byte]int
-	Boosts    map[byte]byte
+	Profile     byte
+	GameShift   bool
+	ReadOnly    bool
+	AWCCProcess string
+	Temps       map[byte]int
+	RPMs        map[byte]int
+	Boosts      map[byte]byte
 }
 
 // Backend decouples the tray UI from direct Windows WMI or Linux IPC implementations.

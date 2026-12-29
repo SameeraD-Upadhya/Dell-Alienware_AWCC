@@ -28,6 +28,7 @@ func (a trayDashboardAdapter) Status() (dashboard.StatusPayload, error) {
 		BalancedID:   caps.BalancedID,
 		GameShift:    st.GameShift,
 		ReadOnly:     st.ReadOnly,
+		AWCCProcess:  st.AWCCProcess,
 		HasBoost:     caps.HasBoost,
 		HasGameShift: caps.HasGameShift,
 		Fans:         caps.Fans,

@@ -222,6 +222,11 @@
     lastReadOnly = Boolean(st.read_only);
     modeBadge.textContent = labelForProfile(st, st.profile);
     modeBadge.className = inGMode ? "badge gmode" : "badge";
+    if (st.read_only) {
+      readonlyBanner.textContent = st.awcc_process
+        ? `AWCC is running (${st.awcc_process}) — dashboard is read-only.`
+        : "AWCC is running — dashboard is read-only.";
+    }
     readonlyBanner.classList.toggle("hidden", !st.read_only);
 
     let maxT = null;

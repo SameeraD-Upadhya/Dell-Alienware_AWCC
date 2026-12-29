@@ -113,3 +113,51 @@ func TestServiceCallsOnReadOnlyCallback(t *testing.T) {
 		t.Fatalf("expected onReadOnly callback called once, got %d", notified.Load())
 	}
 }
+
+func TestServiceRecoversWhenAWCCExits(t *testing.T) {
+	m := hal.NewMock()
+	var awccOn atomic.Bool
+	awccOn.Store(true)
+	var writableCount atomic.Int32
+
+	svc := NewService(m, m.Caps, 20*time.Millisecond, func() (string, bool, error) {
+		if awccOn.Load() {
+			return "AWCC.Service.exe", true, nil
+		}
+		return "", false, nil
+	}, nil)
+	svc.SetOnWritable(func() {
+		writableCount.Add(1)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.Start(ctx) }()
+
+	time.Sleep(40 * time.Millisecond)
+	if svc.Machine().State() != core.StateReadOnly {
+		t.Fatalf("expected initial StateReadOnly, got %s", svc.Machine().State())
+	}
+	if got := svc.LatestStatus().AWCCProcess; got != "AWCC.Service.exe" {
+		t.Fatalf("expected AWCCProcess=AWCC.Service.exe, got %q", got)
+	}
+
+	awccOn.Store(false)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && svc.Machine().State() == core.StateReadOnly {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	if svc.Machine().State() != core.StateSafeAuto {
+		t.Fatalf("expected StateSafeAuto after AWCC exited, got %s", svc.Machine().State())
+	}
+	if writableCount.Load() != 1 {
+		t.Fatalf("expected onWritable called once, got %d", writableCount.Load())
+	}
+	if svc.LatestStatus().ReadOnly || svc.LatestStatus().AWCCProcess != "" {
+		t.Fatalf("expected writable status with empty AWCCProcess, got %+v", svc.LatestStatus())
+	}
+}
