@@ -1,0 +1,110 @@
+package dashboard
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+)
+
+// StatusPayload holds the JSON telemetry snapshot returned by /api/status.
+type StatusPayload struct {
+	Version      string        `json:"version"`
+	Profile      byte          `json:"profile"`
+	BalancedID   byte          `json:"balanced_id"`
+	GameShift    bool          `json:"gameshift"`
+	ReadOnly     bool          `json:"read_only"`
+	HasBoost     bool          `json:"has_boost"`
+	HasGameShift bool          `json:"has_gameshift"`
+	Fans         []hal.Fan     `json:"fans"`
+	Sensors      []hal.Sensor  `json:"sensors"`
+	Profiles     []hal.Profile `json:"profiles"`
+	Temps        map[byte]int  `json:"temps"`
+	RPMs         map[byte]int  `json:"rpms"`
+	Boosts       map[byte]byte `json:"boosts"`
+}
+
+// Controller decouples the local HTTP dashboard from Windows or Linux backends.
+type Controller interface {
+	Caps() hal.Capabilities
+	Status() (StatusPayload, error)
+	SetProfile(id byte) error
+	ToggleGMode() (bool, error)
+	Reset() error
+}
+
+// Server serves the local dashboard on 127.0.0.1 with a random per-session token.
+type Server struct {
+	ctrl     Controller
+	listener net.Listener
+	httpSrv  *http.Server
+	addr     string
+	token    string
+	done     chan struct{}
+	once     sync.Once
+}
+
+func NewServer(ctrl Controller) (*Server, error) {
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		ctrl:     ctrl,
+		listener: ln,
+		addr:     ln.Addr().String(),
+		token:    hex.EncodeToString(tokenBytes),
+		done:     make(chan struct{}),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	s.httpSrv = &http.Server{Handler: s.authMiddleware(mux)}
+	return s, nil
+}
+
+func (s *Server) Addr() string  { return s.addr }
+func (s *Server) Token() string { return s.token }
+func (s *Server) URL() string   { return fmt.Sprintf("http://%s/?token=%s", s.addr, s.token) }
+
+func (s *Server) Start() {
+	go func() {
+		defer s.once.Do(func() { close(s.done) })
+		_ = s.httpSrv.Serve(s.listener)
+	}()
+}
+
+func (s *Server) Close() error {
+	err := s.httpSrv.Close()
+	<-s.done
+	return err
+}
+
+func (s *Server) authMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var supplied string
+		if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {
+			supplied = r.Header.Get("X-G15Ctrl-Token")
+		} else {
+			supplied = r.URL.Query().Get("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(supplied), []byte(s.token)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("G15Ctrl Dashboard"))
+}
