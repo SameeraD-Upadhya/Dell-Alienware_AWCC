@@ -43,6 +43,9 @@ type Controller interface {
 	SetProfile(id byte) error
 	ToggleGMode() (bool, error)
 	Reset() error
+	GetCurve() core.Curve
+	SetCurve(c core.Curve) error
+	FailsafeLimits() (cpuC, gpuC, releaseOffset int)
 }
 
 // Server serves the local dashboard on 127.0.0.1 with a random per-session token.
@@ -98,6 +101,7 @@ func NewServerWithIdle(ctrl Controller, idleTimeout time.Duration) (*Server, err
 	mux.HandleFunc("/api/profile", s.handleProfile)
 	mux.HandleFunc("/api/gmode", s.handleGMode)
 	mux.HandleFunc("/api/reset", s.handleReset)
+	mux.HandleFunc("/api/curve", s.handleCurve)
 	s.httpSrv = &http.Server{Handler: s.securityMiddleware(s.authMiddleware(mux))}
 	return s, nil
 }
@@ -296,6 +300,41 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCurve(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		cpuC, gpuC, rel := s.ctrl.FailsafeLimits()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"curve":                 s.ctrl.GetCurve(),
+			"failsafe_cpu_c":        cpuC,
+			"failsafe_gpu_c":        gpuC,
+			"failsafe_release_diff": rel,
+		})
+	case http.MethodPost:
+		if err := s.limiter.AllowWrite(); err != nil {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+			return
+		}
+		var c core.Curve
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+			return
+		}
+		if err := c.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := s.ctrl.SetCurve(c); err != nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		s.limiter.RecordWrite()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "curve": c})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

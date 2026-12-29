@@ -20,6 +20,8 @@ import (
 type windowsTrayBackend struct {
 	svc       *daemon.Service
 	ctrl      *hotkey.ToggleController
+	cfg       config.Config
+	cfgPath   string
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 	onClose   func()
@@ -67,6 +69,32 @@ func (w *windowsTrayBackend) Reset() error {
 	_ = w.svc.Machine().Transition(core.StateSafeAuto)
 	w.svc.Machine().MarkClean()
 	return nil
+}
+
+func (w *windowsTrayBackend) GetCurve() core.Curve {
+	return w.svc.GetCurve()
+}
+
+func (w *windowsTrayBackend) SetCurve(c core.Curve) error {
+	wasEnabled := w.svc.GetCurve().Enabled
+	if err := w.svc.SetCurve(c); err != nil {
+		return err
+	}
+	w.cfg.Curve = c
+	if err := config.SaveAtomic(w.cfgPath, w.cfg); err != nil {
+		return err
+	}
+	if wasEnabled && !c.Enabled && w.svc.Machine().State() != core.StateReadOnly {
+		if err := core.SafeReset(w.svc.Backend(), w.svc.Caps()); err == nil {
+			_ = w.svc.Machine().Transition(core.StateSafeAuto)
+			w.svc.Machine().MarkClean()
+		}
+	}
+	return nil
+}
+
+func (w *windowsTrayBackend) FailsafeLimits() (int, int, int) {
+	return w.svc.FailsafeLimits()
 }
 
 func (w *windowsTrayBackend) Close() error {
@@ -117,7 +145,15 @@ func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
 		return nil, nil, err
 	}
 
+	cfgPath := config.DefaultPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		logf("warning: load config %s failed (%v); using defaults", cfgPath, err)
+		cfg = config.Default()
+	}
+
 	svc := daemon.NewService(b, caps, daemon.DefaultPollInterval, awccCheck, logf)
+	svc.ConfigureThermal(cfg.Curve, cfg.FailsafeCPUC, cfg.FailsafeGPUC, cfg.FailsafeReleaseOffsetC)
 	ctrl := hotkey.NewToggleController(b, caps, svc.Machine(), svc.Limiter(), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = svc.Start(ctx) }()
@@ -129,9 +165,11 @@ func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
 	}
 
 	wb := &windowsTrayBackend{
-		svc:    svc,
-		ctrl:   ctrl,
-		cancel: cancel,
+		svc:     svc,
+		ctrl:    ctrl,
+		cfg:     cfg,
+		cfgPath: cfgPath,
+		cancel:  cancel,
 		onClose: func() {
 			stopPower()
 			_ = ev.Signal()

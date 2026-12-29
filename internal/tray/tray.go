@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fyne.io/systray"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 )
 
@@ -29,6 +30,9 @@ type Backend interface {
 	SetProfile(id byte) error
 	ToggleGMode() (bool, error)
 	Reset() error
+	GetCurve() core.Curve
+	SetCurve(c core.Curve) error
+	FailsafeLimits() (cpuC, gpuC, releaseOffset int)
 	Close() error
 }
 

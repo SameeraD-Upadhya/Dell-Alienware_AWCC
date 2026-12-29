@@ -96,6 +96,33 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 			prof = svc.Caps().BalancedID
 		}
 		return ipc.Response{OK: true, Profile: prof}
+	case "curve_get":
+		c := svc.GetCurve()
+		cpuC, gpuC, rel := svc.FailsafeLimits()
+		return ipc.Response{
+			OK:             true,
+			Curve:          &c,
+			FailsafeCPUC:   cpuC,
+			FailsafeGPUC:   gpuC,
+			FailsafeOffset: rel,
+		}
+	case "curve_set":
+		if req.Curve == nil {
+			return ipc.Response{OK: false, Error: "missing curve"}
+		}
+		if err := svc.SetCurve(*req.Curve); err != nil {
+			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		cfgPath := config.DefaultPath()
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			cfg = config.Default()
+		}
+		cfg.Curve = *req.Curve
+		if err := config.SaveAtomic(cfgPath, cfg); err != nil {
+			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		return ipc.Response{OK: true, Curve: req.Curve}
 	case "reset":
 		if svc.Machine().State() == core.StateReadOnly {
 			return ipc.Response{OK: false, Error: "daemon is read-only"}

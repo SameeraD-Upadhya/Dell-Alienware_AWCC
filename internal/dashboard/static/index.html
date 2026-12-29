@@ -39,6 +39,20 @@
         <button id="reset-btn" type="button" class="btn-reset">Reset to Safe Auto</button>
       </div>
     </section>
+
+    <section class="card">
+      <h2>Fan Curve</h2>
+      <div class="curve-header">
+        <label><input id="curve-enabled" type="checkbox"> Enable custom fan curve (boost only)</label>
+        <span id="failsafe-info" class="muted"></span>
+      </div>
+      <svg id="curve-svg" viewBox="0 0 420 180" class="curve-svg" role="img" aria-label="Fan boost curve"></svg>
+      <div id="curve-rows" class="curve-rows"></div>
+      <div class="actions">
+        <button id="curve-add" type="button">Add point</button>
+        <button id="curve-save" type="button" class="active">Save &amp; Apply</button>
+      </div>
+    </section>
   </main>
 
   <script src="/static/app.js"></script>
