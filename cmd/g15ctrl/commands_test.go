@@ -12,12 +12,31 @@ func withMockBackend(t *testing.T, m *hal.Mock) {
 	t.Helper()
 	prev := backendFactory
 	prevAWCC := awccCheck
+	prevElev := elevatedCheck
 	backendFactory = func() (hal.Backend, error) { return m, nil }
 	awccCheck = func() (string, bool, error) { return "", false, nil }
+	elevatedCheck = func() (bool, error) { return true, nil }
 	t.Cleanup(func() {
 		backendFactory = prev
 		awccCheck = prevAWCC
+		elevatedCheck = prevElev
 	})
+}
+
+func TestCLIBlocksWritesWhenUnprivileged(t *testing.T) {
+	m := hal.NewMock()
+	withMockBackend(t, m)
+	elevatedCheck = func() (bool, error) { return false, nil }
+
+	for _, args := range [][]string{{"mode", "0xA1"}, {"gmode", "on"}, {"reset"}} {
+		var out, errOut bytes.Buffer
+		if code := dispatch(args, &out, &errOut); code == 0 {
+			t.Fatalf("%v should fail without elevated privileges", args)
+		}
+		if !strings.Contains(errOut.String(), "privileges required") {
+			t.Fatalf("%v: unexpected stderr %q", args, errOut.String())
+		}
+	}
 }
 
 func TestCLIBlocksWritesWhenAWCCRunning(t *testing.T) {

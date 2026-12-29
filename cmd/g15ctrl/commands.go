@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -13,9 +14,18 @@ import (
 var (
 	backendFactory = openPlatformBackend
 	awccCheck      = core.IsAWCCRunning
+	elevatedCheck  = core.IsElevated
 )
 
 func checkWriteAllowed(errOut io.Writer) bool {
+	if elevated, err := elevatedCheck(); err != nil || !elevated {
+		if runtime.GOOS == "windows" {
+			fmt.Fprintln(errOut, "administrator privileges required; run from an elevated terminal")
+		} else {
+			fmt.Fprintln(errOut, "root privileges required; run with sudo or as root")
+		}
+		return false
+	}
 	if name, running, err := awccCheck(); err == nil && running {
 		fmt.Fprintf(errOut, "AWCC is running (%s); staying read-only. Close AWCC before making changes.\n", name)
 		return false
