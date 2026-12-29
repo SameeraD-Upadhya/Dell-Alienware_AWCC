@@ -59,6 +59,11 @@ func commands() []command {
 			desc: "Run background safety and telemetry daemon",
 			run:  runDaemonCmd,
 		},
+		{
+			name: "tray",
+			desc: "Run system tray applet",
+			run:  runTrayCmd,
+		},
 	}
 }
 

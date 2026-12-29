@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/config"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/daemon"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hotkey"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/ipc"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/safety"
 )
@@ -19,10 +21,29 @@ func startDaemonPlatformHooks(_ context.Context, svc *daemon.Service, logf func(
 		stopPower = func() {}
 	}
 
-	srv, err := ipc.Listen(ipc.DefaultSocketPath, func(req ipc.Request) ipc.Response {
-		return handleIPCRequest(svc, req)
+	ctrl := hotkey.NewToggleController(svc.Backend(), svc.Caps(), svc.Machine(), svc.Limiter(), nil)
+
+	code := hotkey.DefaultLinuxCode
+	if cfg, err := config.Load(config.DefaultPath()); err == nil && cfg.GModeKeyCode > 0 {
+		code = uint16(cfg.GModeKeyCode)
+	}
+	stopKey, err := hotkey.ListenLinux(code, func() {
+		if entered, toggled, err := ctrl.HandlePress(); err != nil {
+			logf("gmode key error: %v", err)
+		} else if toggled {
+			logf("gmode key toggled: active=%t", entered)
+		}
 	})
 	if err != nil {
+		logf("warning: gmode evdev listener unavailable: %v", err)
+		stopKey = func() {}
+	}
+
+	srv, err := ipc.Listen(ipc.DefaultSocketPath, func(req ipc.Request) ipc.Response {
+		return handleIPCRequest(svc, ctrl, req)
+	})
+	if err != nil {
+		stopKey()
 		stopPower()
 		return nil, err
 	}
@@ -34,12 +55,24 @@ func startDaemonPlatformHooks(_ context.Context, svc *daemon.Service, logf func(
 
 	return func() {
 		_ = srv.Close()
+		stopKey()
 		stopPower()
 	}, nil
 }
 
-func handleIPCRequest(svc *daemon.Service, req ipc.Request) ipc.Response {
+func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ipc.Request) ipc.Response {
 	switch req.Cmd {
+	case "caps":
+		c := svc.Caps()
+		return ipc.Response{
+			OK:           true,
+			BalancedID:   c.BalancedID,
+			HasBoost:     c.HasBoost,
+			HasGameShift: c.HasGameShift,
+			Fans:         c.Fans,
+			Sensors:      c.Sensors,
+			Profiles:     c.Profiles,
+		}
 	case "status":
 		st := svc.LatestStatus()
 		return ipc.Response{
@@ -51,6 +84,18 @@ func handleIPCRequest(svc *daemon.Service, req ipc.Request) ipc.Response {
 			RPMs:      st.RPMs,
 			Boosts:    st.Boosts,
 		}
+	case "gmode":
+		entered, _, err := ctrl.HandlePress()
+		if err != nil {
+			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		var prof byte
+		if entered {
+			prof = hal.ProfileGMode
+		} else {
+			prof = svc.Caps().BalancedID
+		}
+		return ipc.Response{OK: true, Profile: prof}
 	case "reset":
 		if svc.Machine().State() == core.StateReadOnly {
 			return ipc.Response{OK: false, Error: "daemon is read-only"}

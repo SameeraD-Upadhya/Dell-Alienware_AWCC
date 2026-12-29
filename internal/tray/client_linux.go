@@ -1,0 +1,100 @@
+//go:build linux
+
+package tray
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/ipc"
+)
+
+// LinuxIPCClient implements tray.Backend by talking to the root daemon over Unix socket IPC.
+type LinuxIPCClient struct {
+	socketPath string
+	caps       hal.Capabilities
+}
+
+func NewLinuxIPCClient(socketPath string) (*LinuxIPCClient, error) {
+	if socketPath == "" {
+		socketPath = ipc.DefaultSocketPath
+	}
+	resp, err := ipc.Send(socketPath, ipc.Request{Cmd: "caps"})
+	if err != nil {
+		return nil, fmt.Errorf("connect g15ctrl daemon at %s: %w", socketPath, err)
+	}
+	if !resp.OK {
+		return nil, errors.New(resp.Error)
+	}
+	return &LinuxIPCClient{
+		socketPath: socketPath,
+		caps: hal.Capabilities{
+			Fans:         resp.Fans,
+			Sensors:      resp.Sensors,
+			Profiles:     resp.Profiles,
+			BalancedID:   resp.BalancedID,
+			HasBoost:     resp.HasBoost,
+			HasGameShift: resp.HasGameShift,
+		},
+	}, nil
+}
+
+func (c *LinuxIPCClient) Caps() hal.Capabilities {
+	return c.caps
+}
+
+func (c *LinuxIPCClient) Status() (StatusView, error) {
+	resp, err := ipc.Send(c.socketPath, ipc.Request{Cmd: "status"})
+	if err != nil {
+		return StatusView{}, err
+	}
+	if !resp.OK {
+		return StatusView{}, errors.New(resp.Error)
+	}
+	return StatusView{
+		Profile:   resp.Profile,
+		GameShift: resp.GameShift,
+		ReadOnly:  resp.ReadOnly,
+		Temps:     resp.Temps,
+		RPMs:      resp.RPMs,
+		Boosts:    resp.Boosts,
+	}, nil
+}
+
+func (c *LinuxIPCClient) SetProfile(id byte) error {
+	resp, err := ipc.Send(c.socketPath, ipc.Request{Cmd: "mode", Arg: fmt.Sprintf("0x%02X", id)})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return errors.New(resp.Error)
+	}
+	return nil
+}
+
+func (c *LinuxIPCClient) ToggleGMode() (bool, error) {
+	resp, err := ipc.Send(c.socketPath, ipc.Request{Cmd: "gmode"})
+	if err != nil {
+		return false, err
+	}
+	if !resp.OK {
+		return false, errors.New(resp.Error)
+	}
+	return resp.Profile == hal.ProfileGMode, nil
+}
+
+func (c *LinuxIPCClient) Reset() error {
+	resp, err := ipc.Send(c.socketPath, ipc.Request{Cmd: "reset"})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return errors.New(resp.Error)
+	}
+	return nil
+}
+
+func (c *LinuxIPCClient) Close() error {
+	return nil
+}
