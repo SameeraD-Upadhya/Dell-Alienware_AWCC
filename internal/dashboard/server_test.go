@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -143,5 +144,32 @@ func TestServerHostAndOriginChecks(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("POST without Origin: got %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestServerStatusEndpoint(t *testing.T) {
+	srv, err := NewServer(newFakeController())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+srv.Addr()+"/api/status", nil)
+	req.Header.Set("X-G15Ctrl-Token", srv.Token())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/status: got %d, want 200", resp.StatusCode)
+	}
+	var st StatusPayload
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if st.Profile != 0xA0 || st.Temps[0x01] != 60 || st.RPMs[0x32] != 1800 {
+		t.Fatalf("unexpected status payload: %+v", st)
 	}
 }
