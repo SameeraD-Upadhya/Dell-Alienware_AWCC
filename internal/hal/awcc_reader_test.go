@@ -41,17 +41,44 @@ func TestAWCCReaderDiscover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Discover: %v", err)
 	}
-	if len(caps.Fans) != 2 || caps.Fans[0].ID != 0x32 || len(caps.Fans[0].Sensors) != 1 || caps.Fans[0].Sensors[0] != 0x01 {
+	if len(caps.Fans) != 2 || caps.Fans[0].ID != 0x32 || caps.Fans[0].Name != "CPU Fan" || caps.Fans[1].Name != "GPU Fan" {
 		t.Fatalf("unexpected fans: %+v", caps.Fans)
 	}
-	if len(caps.Sensors) != 2 || caps.Sensors[1].ID != 0x06 {
+	if len(caps.Sensors) != 2 || caps.Sensors[0].Name != "CPU" || caps.Sensors[1].Name != "GPU" {
 		t.Fatalf("unexpected sensors: %+v", caps.Sensors)
 	}
-	if len(caps.Profiles) != 2 || caps.Profiles[0].ID != 0xA0 || caps.Profiles[1].ID != 0xAB {
+	if len(caps.Profiles) != 2 || caps.Profiles[0].Name != "Balanced" || caps.Profiles[1].Name != "G-Mode" {
 		t.Fatalf("unexpected profiles: %+v", caps.Profiles)
 	}
 	if caps.BalancedID != 0xA0 || !caps.HasBoost || !caps.HasGameShift {
 		t.Fatalf("unexpected caps flags: %+v", caps)
+	}
+}
+
+func TestAWCCProfileOrdering(t *testing.T) {
+	r := NewAWCCReader(fakeAWCC(map[string]map[uint32]uint32{
+		MethodThermalInfo: {
+			EncodeArg2(0x02, 0, 0): uint32(4) << 24,
+			EncodeArg2(0x03, 0, 0): 0xA0, // Balanced
+			EncodeArg2(0x03, 1, 0): 0xA1, // Performance
+			EncodeArg2(0x03, 2, 0): 0xA5, // Battery
+			EncodeArg2(0x03, 3, 0): 0xA3, // Quiet
+			EncodeArg2(0x0A, 0, 0): 0xA0,
+		},
+	}))
+
+	caps, err := r.Discover()
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	want := []string{"Battery", "Quiet", "Balanced", "Performance"}
+	if len(caps.Profiles) != len(want) {
+		t.Fatalf("got %+v, want %v", caps.Profiles, want)
+	}
+	for i, name := range want {
+		if caps.Profiles[i].Name != name {
+			t.Errorf("profile[%d] = %q, want %q", i, caps.Profiles[i].Name, name)
+		}
 	}
 }
 
