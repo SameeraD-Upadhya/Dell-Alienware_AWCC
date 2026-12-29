@@ -69,6 +69,11 @@ func commands() []command {
 			desc: "Manage opt-in start at logon (on, off, status)",
 			run:  runAutostartCmd,
 		},
+		{
+			name: "diagnostics",
+			desc: "Export sanitized diagnostics report",
+			run:  runDiagnosticsCmd,
+		},
 	}
 }
 
