@@ -1,0 +1,186 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/config"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/daemon"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hotkey"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/safety"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/tray"
+)
+
+type windowsTrayBackend struct {
+	svc       *daemon.Service
+	ctrl      *hotkey.ToggleController
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	onClose   func()
+}
+
+func (w *windowsTrayBackend) Caps() hal.Capabilities {
+	return w.svc.Caps()
+}
+
+func (w *windowsTrayBackend) Status() (tray.StatusView, error) {
+	st := w.svc.LatestStatus()
+	return tray.StatusView{
+		Profile:   st.Profile,
+		GameShift: st.GameShift,
+		ReadOnly:  st.ReadOnly,
+		Temps:     st.Temps,
+		RPMs:      st.RPMs,
+		Boosts:    st.Boosts,
+	}, nil
+}
+
+func (w *windowsTrayBackend) SetProfile(id byte) error {
+	if w.svc.Machine().State() == core.StateReadOnly {
+		return hal.ErrReadOnly
+	}
+	if err := w.svc.Backend().SetProfile(id); err != nil {
+		return err
+	}
+	_ = w.svc.Machine().Transition(core.StateProfile)
+	return nil
+}
+
+func (w *windowsTrayBackend) ToggleGMode() (bool, error) {
+	entered, _, err := w.ctrl.HandlePress()
+	return entered, err
+}
+
+func (w *windowsTrayBackend) Reset() error {
+	if w.svc.Machine().State() == core.StateReadOnly {
+		return hal.ErrReadOnly
+	}
+	if err := core.SafeReset(w.svc.Backend(), w.svc.Caps()); err != nil {
+		return err
+	}
+	_ = w.svc.Machine().Transition(core.StateSafeAuto)
+	w.svc.Machine().MarkClean()
+	return nil
+}
+
+func (w *windowsTrayBackend) Close() error {
+	w.closeOnce.Do(func() {
+		w.cancel()
+		w.svc.Shutdown()
+		if w.onClose != nil {
+			w.onClose()
+		}
+	})
+	return nil
+}
+
+func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
+	if elevated, err := elevatedCheck(); err != nil || !elevated {
+		return nil, nil, fmt.Errorf("administrator privileges required; run from an elevated terminal")
+	}
+
+	lock, err := safety.AcquireLock("")
+	if err != nil {
+		return nil, nil, err
+	}
+
+	b, err := openBackend()
+	if err != nil {
+		_ = lock.Release()
+		return nil, nil, err
+	}
+
+	caps, err := b.Discover()
+	if err != nil {
+		_ = b.Close()
+		_ = lock.Release()
+		return nil, nil, err
+	}
+
+	ev, err := safety.NewCleanExitEvent("")
+	if err != nil {
+		_ = b.Close()
+		_ = lock.Release()
+		return nil, nil, err
+	}
+
+	if _, err := safety.SpawnWatchdog(os.Getpid(), ev.Name()); err != nil {
+		_ = ev.Close()
+		_ = b.Close()
+		_ = lock.Release()
+		return nil, nil, err
+	}
+
+	svc := daemon.NewService(b, caps, daemon.DefaultPollInterval, awccCheck, logf)
+	ctrl := hotkey.NewToggleController(b, caps, svc.Machine(), svc.Limiter(), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = svc.Start(ctx) }()
+
+	stopPower, err := safety.StartPowerMonitor(svc.HandleSuspend, svc.HandleResume)
+	if err != nil {
+		logf("warning: power monitor unavailable: %v", err)
+		stopPower = func() {}
+	}
+
+	wb := &windowsTrayBackend{
+		svc:    svc,
+		ctrl:   ctrl,
+		cancel: cancel,
+		onClose: func() {
+			stopPower()
+			_ = ev.Signal()
+			_ = ev.Close()
+			_ = b.Close()
+			_ = lock.Release()
+		},
+	}
+	return wb, func() { _ = wb.Close() }, nil
+}
+
+func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (func(), error) {
+	vk := hotkey.DefaultWindowsVK
+	if cfg, err := config.Load(config.DefaultPath()); err == nil && cfg.GModeKeyCode > 0 {
+		vk = uint32(cfg.GModeKeyCode)
+	}
+
+	wb, ok := b.(*windowsTrayBackend)
+	if !ok {
+		return func() {}, nil
+	}
+
+	stopKey, err := hotkey.ListenWindows(vk, func() {
+		entered, toggled, err := wb.ctrl.HandlePress()
+		if err != nil {
+			logf("gmode hotkey error: %v", err)
+			return
+		}
+		if toggled {
+			label := "Balanced"
+			if entered {
+				label = "G-Mode"
+			}
+			title, body := tray.FormatModeNotification(label, entered)
+			tray.Notify(title, body)
+			app.Refresh()
+		}
+	})
+	if err != nil {
+		logf("warning: %v", err)
+		stopKey = func() {}
+	}
+
+	stopShutdown := safety.WatchShutdown(func() {
+		app.Quit()
+	})
+
+	return func() {
+		stopShutdown()
+		stopKey()
+	}, nil
+}
