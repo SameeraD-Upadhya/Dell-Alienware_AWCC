@@ -1,0 +1,82 @@
+package daemon
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
+)
+
+func TestServiceLifecycleAndAWCCConflict(t *testing.T) {
+	m := hal.NewMock()
+	m.Profile = hal.ProfileGMode
+	m.GameShift = true
+
+	var awccOn atomic.Bool
+	svc := NewService(m, m.Caps, 20*time.Millisecond, func() (string, bool, error) {
+		if awccOn.Load() {
+			return "AWCC.exe", true, nil
+		}
+		return "", false, nil
+	}, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.Start(ctx)
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	if m.Profile != m.Caps.BalancedID || m.GameShift {
+		t.Fatalf("expected startup SafeReset, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
+	}
+
+	// Simulate user entering G-Mode, then AWCC starting.
+	m.Profile = hal.ProfileGMode
+	m.GameShift = true
+	_ = svc.Machine().Transition(core.StateGMode)
+	awccOn.Store(true)
+
+	time.Sleep(60 * time.Millisecond)
+	if svc.Machine().State() != core.StateReadOnly {
+		t.Fatalf("expected StateReadOnly after AWCC started, got %s", svc.Machine().State())
+	}
+	if m.Profile != m.Caps.BalancedID || m.GameShift {
+		t.Fatalf("expected single SafeReset when AWCC appeared, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
+	}
+
+	// Once read-only, Shutdown must not issue writes.
+	writesBefore := len(m.WriteCallLog)
+	svc.Shutdown()
+	if len(m.WriteCallLog) != writesBefore {
+		t.Fatal("read-only shutdown must not write to hardware")
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+}
+
+func TestServiceSuspendAndShutdownReset(t *testing.T) {
+	m := hal.NewMock()
+	svc := NewService(m, m.Caps, 50*time.Millisecond, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+
+	m.Profile = hal.ProfileGMode
+	m.GameShift = true
+	svc.HandleSuspend()
+	if m.Profile != m.Caps.BalancedID || m.GameShift {
+		t.Fatalf("expected suspend reset, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
+	}
+
+	m.Profile = 0xA1
+	svc.Shutdown()
+	if m.Profile != m.Caps.BalancedID {
+		t.Fatalf("expected shutdown reset, got prof=0x%02X", m.Profile)
+	}
+}
