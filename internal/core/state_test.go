@@ -41,4 +41,12 @@ func TestMachineTransitions(t *testing.T) {
 	if err := m.Transition(State("bogus")); err == nil {
 		t.Fatal("expected error for unknown state")
 	}
+
+	m.ClearReadOnly()
+	if m.State() != StateSafeAuto || m.Dirty() {
+		t.Fatalf("expected StateSafeAuto clean after ClearReadOnly, got %s dirty=%t", m.State(), m.Dirty())
+	}
+	if err := m.Transition(StateProfile); err != nil {
+		t.Fatalf("expected transitions allowed after ClearReadOnly, got %v", err)
+	}
 }

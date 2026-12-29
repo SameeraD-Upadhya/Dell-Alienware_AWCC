@@ -13,12 +13,13 @@ const DefaultPollInterval = 2 * time.Second
 
 // Status is a thread-safe snapshot of the daemon's latest telemetry and state.
 type Status struct {
-	Profile   byte
-	GameShift bool
-	ReadOnly  bool
-	Temps     map[byte]int
-	RPMs      map[byte]int
-	Boosts    map[byte]byte
+	Profile     byte
+	GameShift   bool
+	ReadOnly    bool
+	AWCCProcess string
+	Temps       map[byte]int
+	RPMs        map[byte]int
+	Boosts      map[byte]byte
 }
 
 // Service manages polling, AWCC conflict read-only locking, and safe reset lifecycle.
@@ -34,6 +35,8 @@ type Service struct {
 	failsafe     *core.Failsafe
 	savedFS      hal.Snapshot
 	onReadOnly   func()
+	onWritable   func()
+	awccProcess  string
 
 	mu     sync.RWMutex
 	latest Status
@@ -113,9 +116,26 @@ func (s *Service) SetOnReadOnly(fn func()) {
 	s.onReadOnly = fn
 }
 
+// SetOnWritable registers a callback invoked when AWCC exits and the daemon
+// leaves read-only mode (used on Windows to re-register the F17 hotkey).
+func (s *Service) SetOnWritable(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onWritable = fn
+}
+
 func (s *Service) notifyReadOnly() {
 	s.mu.RLock()
 	fn := s.onReadOnly
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (s *Service) notifyWritable() {
+	s.mu.RLock()
+	fn := s.onWritable
 	s.mu.RUnlock()
 	if fn != nil {
 		fn()
@@ -126,12 +146,13 @@ func (s *Service) LatestStatus() Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := Status{
-		Profile:   s.latest.Profile,
-		GameShift: s.latest.GameShift,
-		ReadOnly:  s.latest.ReadOnly,
-		Temps:     make(map[byte]int, len(s.latest.Temps)),
-		RPMs:      make(map[byte]int, len(s.latest.RPMs)),
-		Boosts:    make(map[byte]byte, len(s.latest.Boosts)),
+		Profile:     s.latest.Profile,
+		GameShift:   s.latest.GameShift,
+		ReadOnly:    s.latest.ReadOnly,
+		AWCCProcess: s.latest.AWCCProcess,
+		Temps:       make(map[byte]int, len(s.latest.Temps)),
+		RPMs:        make(map[byte]int, len(s.latest.RPMs)),
+		Boosts:      make(map[byte]byte, len(s.latest.Boosts)),
 	}
 	for k, v := range s.latest.Temps {
 		out.Temps[k] = v
@@ -150,6 +171,9 @@ func (s *Service) LatestStatus() Status {
 func (s *Service) Start(ctx context.Context) error {
 	if name, running, err := s.awccCheck(); err == nil && running {
 		s.logf("AWCC detected (%s) at startup; entering read-only mode", name)
+		s.mu.Lock()
+		s.awccProcess = name
+		s.mu.Unlock()
 		_ = s.machine.Transition(core.StateReadOnly)
 		s.notifyReadOnly()
 	} else {
@@ -176,11 +200,26 @@ func (s *Service) Start(ctx context.Context) error {
 }
 
 func (s *Service) checkAWCC() {
-	if s.machine.State() == core.StateReadOnly {
+	name, running, err := s.awccCheck()
+	if err != nil {
 		return
 	}
-	name, running, err := s.awccCheck()
-	if err != nil || !running {
+	if s.machine.State() == core.StateReadOnly {
+		if !running {
+			s.logf("AWCC exited; resuming control")
+			s.mu.Lock()
+			s.awccProcess = ""
+			s.mu.Unlock()
+			s.machine.ClearReadOnly()
+			s.notifyWritable()
+		} else {
+			s.mu.Lock()
+			s.awccProcess = name
+			s.mu.Unlock()
+		}
+		return
+	}
+	if !running {
 		return
 	}
 	s.logf("AWCC detected (%s); switching to read-only mode", name)
@@ -190,16 +229,23 @@ func (s *Service) checkAWCC() {
 		}
 		s.machine.MarkClean()
 	}
+	s.mu.Lock()
+	s.awccProcess = name
+	s.mu.Unlock()
 	_ = s.machine.Transition(core.StateReadOnly)
 	s.notifyReadOnly()
 }
 
 func (s *Service) pollOnce() {
+	s.mu.RLock()
+	awccProc := s.awccProcess
+	s.mu.RUnlock()
 	st := Status{
-		ReadOnly: s.machine.State() == core.StateReadOnly,
-		Temps:    make(map[byte]int, len(s.caps.Sensors)),
-		RPMs:     make(map[byte]int, len(s.caps.Fans)),
-		Boosts:   make(map[byte]byte, len(s.caps.Fans)),
+		ReadOnly:    s.machine.State() == core.StateReadOnly,
+		AWCCProcess: awccProc,
+		Temps:       make(map[byte]int, len(s.caps.Sensors)),
+		RPMs:        make(map[byte]int, len(s.caps.Fans)),
+		Boosts:      make(map[byte]byte, len(s.caps.Fans)),
 	}
 	if prof, err := s.backend.ReadProfile(); err == nil {
 		st.Profile = prof

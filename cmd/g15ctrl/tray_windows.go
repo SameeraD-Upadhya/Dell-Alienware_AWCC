@@ -34,12 +34,13 @@ func (w *windowsTrayBackend) Caps() hal.Capabilities {
 func (w *windowsTrayBackend) Status() (tray.StatusView, error) {
 	st := w.svc.LatestStatus()
 	return tray.StatusView{
-		Profile:   st.Profile,
-		GameShift: st.GameShift,
-		ReadOnly:  st.ReadOnly,
-		Temps:     st.Temps,
-		RPMs:      st.RPMs,
-		Boosts:    st.Boosts,
+		Profile:     st.Profile,
+		GameShift:   st.GameShift,
+		ReadOnly:    st.ReadOnly,
+		AWCCProcess: st.AWCCProcess,
+		Temps:       st.Temps,
+		RPMs:        st.RPMs,
+		Boosts:      st.Boosts,
 	}, nil
 }
 
@@ -196,10 +197,28 @@ func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (
 		app.Quit()
 	})
 
-	stopKey := func() {}
-	if _, awccRunning, err := awccCheck(); wb.svc.Machine().State() == core.StateReadOnly || (err == nil && awccRunning) {
-		logf("AWCC running; skipping global hotkey registration")
-	} else {
+	var keyMu sync.Mutex
+	var stopKeyFn func()
+
+	unregisterKey := func() {
+		keyMu.Lock()
+		fn := stopKeyFn
+		stopKeyFn = nil
+		keyMu.Unlock()
+		if fn != nil {
+			logf("AWCC detected; releasing global hotkey")
+			fn()
+		}
+	}
+
+	registerKey := func() {
+		keyMu.Lock()
+		if stopKeyFn != nil {
+			keyMu.Unlock()
+			return
+		}
+		keyMu.Unlock()
+
 		fn, err := hotkey.ListenWindows(vk, func() {
 			entered, toggled, err := wb.ctrl.HandlePress()
 			if err != nil {
@@ -218,17 +237,37 @@ func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (
 		})
 		if err != nil {
 			logf("warning: %v", err)
-		} else {
-			stopKey = fn
-			wb.svc.SetOnReadOnly(func() {
-				logf("AWCC detected; releasing global hotkey")
-				stopKey()
-			})
+			return
 		}
+		keyMu.Lock()
+		if stopKeyFn != nil {
+			keyMu.Unlock()
+			fn()
+			return
+		}
+		stopKeyFn = fn
+		keyMu.Unlock()
+		logf("global hotkey registered (vk=0x%02X)", vk)
+	}
+
+	wb.svc.SetOnReadOnly(func() {
+		unregisterKey()
+		app.Refresh()
+	})
+	wb.svc.SetOnWritable(func() {
+		logf("AWCC exited; reclaiming global hotkey")
+		registerKey()
+		app.Refresh()
+	})
+
+	if _, awccRunning, err := awccCheck(); wb.svc.Machine().State() == core.StateReadOnly || (err == nil && awccRunning) {
+		logf("AWCC running; skipping global hotkey registration")
+	} else {
+		registerKey()
 	}
 
 	return func() {
 		stopShutdown()
-		stopKey()
+		unregisterKey()
 	}, nil
 }

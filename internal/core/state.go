@@ -73,3 +73,14 @@ func (m *Machine) MarkClean() {
 	defer m.mu.Unlock()
 	m.dirty = false
 }
+
+// ClearReadOnly leaves StateReadOnly back to StateSafeAuto once the conflicting
+// AWCC process has exited.
+func (m *Machine) ClearReadOnly() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state == StateReadOnly {
+		m.state = StateSafeAuto
+		m.dirty = false
+	}
+}
