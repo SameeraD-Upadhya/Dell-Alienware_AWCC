@@ -5,9 +5,13 @@
   const modeBadge = document.getElementById("mode-badge");
   const tempsEl = document.getElementById("temps");
   const fansEl = document.getElementById("fans");
+  const profilesEl = document.getElementById("profiles");
+  const gmodeBtn = document.getElementById("gmode-btn");
+  const resetBtn = document.getElementById("reset-btn");
   const readonlyBanner = document.getElementById("readonly-banner");
   const feedbackEl = document.getElementById("feedback");
   const themeBtn = document.getElementById("theme-toggle");
+  let lastProfilesKey = "";
 
   themeBtn.addEventListener("click", () => {
     const root = document.documentElement;
@@ -91,7 +95,61 @@
       };
     });
     renderMetrics(fansEl, fans);
+
+    const list = (st.profiles || []).filter((p) => p.ID !== 0xAB);
+    const key = list.map((p) => p.ID).join(",");
+    if (key !== lastProfilesKey) {
+      profilesEl.innerHTML = "";
+      for (const p of list) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.id = String(p.ID);
+        btn.textContent = labelForProfile(st, p.ID);
+        btn.addEventListener("click", async () => {
+          try {
+            await api("/api/profile", "POST", { id: p.ID });
+            setFeedback(`Switched to ${labelForProfile(st, p.ID)}`);
+            await poll();
+          } catch (err) {
+            setFeedback(err.message);
+          }
+        });
+        profilesEl.appendChild(btn);
+      }
+      lastProfilesKey = key;
+    }
+
+    for (const btn of profilesEl.querySelectorAll("button")) {
+      const id = Number(btn.dataset.id);
+      btn.classList.toggle("active", !inGMode && st.profile === id);
+      btn.disabled = st.read_only;
+    }
+
+    gmodeBtn.classList.toggle("active", inGMode);
+    gmodeBtn.textContent = inGMode ? "G-Mode: ON" : "G-Mode: OFF";
+    gmodeBtn.disabled = st.read_only;
+    resetBtn.disabled = st.read_only;
   }
+
+  gmodeBtn.addEventListener("click", async () => {
+    try {
+      const res = await api("/api/gmode", "POST", {});
+      setFeedback(res.gmode ? "G-Mode enabled" : "G-Mode disabled");
+      await poll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  });
+
+  resetBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/reset", "POST", {});
+      setFeedback("Reset to Safe Auto");
+      await poll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  });
 
   async function poll() {
     try {
