@@ -54,6 +54,11 @@ func commands() []command {
 			desc: "Wait on parent process and reset to safe state on crash",
 			run:  runWatchdogCmd,
 		},
+		{
+			name: "daemon",
+			desc: "Run background safety and telemetry daemon",
+			run:  runDaemonCmd,
+		},
 	}
 }
 
