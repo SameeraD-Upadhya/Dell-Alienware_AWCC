@@ -190,6 +190,31 @@ func (a *App) onReady() {
 		}
 	}()
 
+	systray.AddSeparator()
+	mReset := systray.AddMenuItem("Reset to Safe Auto", "Restore fan boost 0 and Balanced")
+	go func() {
+		for {
+			select {
+			case <-a.stopCh:
+				return
+			case <-mReset.ClickedCh:
+				if err := a.backend.Reset(); err == nil {
+					a.Refresh()
+				}
+			}
+		}
+	}()
+
+	mQuit := systray.AddMenuItem("Quit", "Reset to safe state and exit")
+	go func() {
+		select {
+		case <-a.stopCh:
+			return
+		case <-mQuit.ClickedCh:
+			systray.Quit()
+		}
+	}()
+
 	update := func() {
 		st, err := a.backend.Status()
 		if err != nil {
