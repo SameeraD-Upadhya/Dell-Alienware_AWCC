@@ -29,6 +29,26 @@ func commands() []command {
 			desc: "Run read-only hardware probe (or --keys to capture Fn+F9)",
 			run:  runProbeCmd,
 		},
+		{
+			name: "status",
+			desc: "Show active profile, temperatures, and fan RPM",
+			run:  runStatusCmd,
+		},
+		{
+			name: "mode",
+			desc: "Set thermal profile by hex ID or name",
+			run:  runModeCmd,
+		},
+		{
+			name: "gmode",
+			desc: "Control G-Mode (on, off, or toggle)",
+			run:  runGModeCmd,
+		},
+		{
+			name: "reset",
+			desc: "Reset fans and profile to safe Balanced auto",
+			run:  runResetCmd,
+		},
 	}
 }
 
