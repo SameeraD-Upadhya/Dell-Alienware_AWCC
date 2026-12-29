@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>G15Ctrl Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>G15Ctrl</h1>
+      <span id="mode-badge" class="badge">Loading…</span>
+    </div>
+    <button id="theme-toggle" type="button" aria-label="Toggle theme">Theme</button>
+  </header>
+
+  <main>
+    <div id="readonly-banner" class="banner hidden">
+      AWCC is running — dashboard is read-only.
+    </div>
+    <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+
+    <section class="card">
+      <h2>Temperatures</h2>
+      <div id="temps" class="grid"></div>
+    </section>
+
+    <section class="card">
+      <h2>Fans</h2>
+      <div id="fans" class="grid"></div>
+    </section>
+
+    <section class="card">
+      <h2>Controls</h2>
+      <div id="profiles" class="actions"></div>
+      <div class="actions">
+        <button id="gmode-btn" type="button" class="btn-gmode">G-Mode</button>
+        <button id="reset-btn" type="button" class="btn-reset">Reset to Safe Auto</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

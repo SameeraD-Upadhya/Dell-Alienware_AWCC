@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
@@ -69,8 +71,14 @@ func NewServer(ctrl Controller) (*Server, error) {
 		token:    hex.EncodeToString(tokenBytes),
 		done:     make(chan struct{}),
 	}
+	staticSub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))))
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/profile", s.handleProfile)
 	mux.HandleFunc("/api/gmode", s.handleGMode)
@@ -122,8 +130,12 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		var supplied string
-		if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {
+		if strings.HasPrefix(r.URL.Path, "/api") {
 			supplied = r.Header.Get("X-G15Ctrl-Token")
 		} else {
 			supplied = r.URL.Query().Get("token")
@@ -137,8 +149,13 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("G15Ctrl Dashboard"))
+	data, err := staticFS.ReadFile("static/index.html")
+	if err != nil {
+		http.Error(w, "index missing", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
