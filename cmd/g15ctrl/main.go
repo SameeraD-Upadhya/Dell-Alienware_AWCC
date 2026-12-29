@@ -24,6 +24,11 @@ func commands() []command {
 				return 0
 			},
 		},
+		{
+			name: "probe",
+			desc: "Run read-only hardware probe (or --keys to capture Fn+F9)",
+			run:  runProbeCmd,
+		},
 	}
 }
 
