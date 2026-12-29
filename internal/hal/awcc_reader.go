@@ -101,3 +101,35 @@ func (r *AWCCReader) discoverFanSensors(fanID byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+func (r *AWCCReader) ReadTemp(sensorID byte) (int, error) {
+	v, err := r.inv.Call(MethodThermalInfo, 0x04, sensorID, 0)
+	if err != nil {
+		return 0, err
+	}
+	return int(v), nil
+}
+
+func (r *AWCCReader) ReadRPM(fanID byte) (int, error) {
+	v, err := r.inv.Call(MethodThermalInfo, 0x05, fanID, 0)
+	if err != nil {
+		return 0, err
+	}
+	return int(v), nil
+}
+
+func (r *AWCCReader) ReadProfile() (byte, error) {
+	v, err := r.inv.Call(MethodThermalInfo, 0x0B, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return byte(v & 0xFF), nil
+}
+
+func (r *AWCCReader) ReadBoost(fanID byte) (byte, error) {
+	v, err := r.inv.Call(MethodThermalInfo, 0x0C, fanID, 0)
+	if err != nil {
+		return 0, err
+	}
+	return byte(v & 0xFF), nil
+}

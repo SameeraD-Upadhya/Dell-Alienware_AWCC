@@ -54,3 +54,27 @@ func TestAWCCReaderDiscover(t *testing.T) {
 		t.Fatalf("unexpected caps flags: %+v", caps)
 	}
 }
+
+func TestAWCCReaderReadings(t *testing.T) {
+	r := NewAWCCReader(fakeAWCC(map[string]map[uint32]uint32{
+		MethodThermalInfo: {
+			EncodeArg2(0x04, 0x01, 0): 67,
+			EncodeArg2(0x05, 0x32, 0): 3100,
+			EncodeArg2(0x0B, 0, 0):    0xA0,
+			EncodeArg2(0x0C, 0x32, 0): 40,
+		},
+	}))
+
+	if temp, err := r.ReadTemp(0x01); err != nil || temp != 67 {
+		t.Fatalf("ReadTemp = (%d, %v), want (67, nil)", temp, err)
+	}
+	if rpm, err := r.ReadRPM(0x32); err != nil || rpm != 3100 {
+		t.Fatalf("ReadRPM = (%d, %v), want (3100, nil)", rpm, err)
+	}
+	if p, err := r.ReadProfile(); err != nil || p != 0xA0 {
+		t.Fatalf("ReadProfile = (0x%X, %v), want (0xA0, nil)", p, err)
+	}
+	if b, err := r.ReadBoost(0x32); err != nil || b != 40 {
+		t.Fatalf("ReadBoost = (%d, %v), want (40, nil)", b, err)
+	}
+}
