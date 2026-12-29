@@ -52,3 +52,22 @@ func TestFormatStatus(t *testing.T) {
 		t.Fatalf("unexpected tooltip: %q", tooltip)
 	}
 }
+
+func TestMenuProfilesExcludesDuplicateGMode(t *testing.T) {
+	caps := hal.Capabilities{
+		Profiles: []hal.Profile{
+			{ID: 0xA0, Name: "balanced"},
+			{ID: 0xA1, Name: "quiet"},
+			{ID: hal.ProfileGMode, Name: "performance"},
+		},
+	}
+	got := MenuProfiles(caps)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 non-G-Mode menu profiles, got %+v", got)
+	}
+	for _, p := range got {
+		if p.ID == hal.ProfileGMode {
+			t.Fatal("MenuProfiles must exclude ProfileGMode to avoid duplicate G-Mode controls")
+		}
+	}
+}

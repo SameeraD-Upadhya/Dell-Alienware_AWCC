@@ -67,6 +67,19 @@ func (a *App) Run() {
 	systray.Run(a.onReady, a.onExit)
 }
 
+// MenuProfiles returns discovered profiles excluding G-Mode so there is always
+// exactly one G-Mode toggle control.
+func MenuProfiles(caps hal.Capabilities) []hal.Profile {
+	var out []hal.Profile
+	for _, p := range caps.Profiles {
+		if p.ID == hal.ProfileGMode {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // FormatStatus renders concise tooltip, temperature, and fan RPM strings.
 func FormatStatus(caps hal.Capabilities, st StatusView) (tooltip, tempLine, fanLine string) {
 	var temps []string
@@ -123,14 +136,59 @@ func profileLabel(caps hal.Capabilities, id byte) string {
 }
 
 func (a *App) onReady() {
+	caps := a.backend.Caps()
+	normalIcon := Icon(false)
+	gmodeIcon := Icon(true)
+	var lastIconGMode bool
+	iconInitialized := false
+
 	systray.SetTitle("G15Ctrl")
 	systray.SetTooltip("G15Ctrl")
-	systray.SetIcon(Icon(false))
+	systray.SetIcon(normalIcon)
 
 	mTemp := systray.AddMenuItem("Temps: --", "Live sensor temperatures")
 	mTemp.Disable()
 	mFans := systray.AddMenuItem("Fans: --", "Live fan speeds")
 	mFans.Disable()
+	systray.AddSeparator()
+
+	type profItem struct {
+		id   byte
+		item *systray.MenuItem
+	}
+	var profItems []profItem
+	for _, p := range MenuProfiles(caps) {
+		label := profileLabel(caps, p.ID)
+		mi := systray.AddMenuItemCheckbox(label, fmt.Sprintf("Switch to %s", label), false)
+		profItems = append(profItems, profItem{id: p.ID, item: mi})
+		go func(pid byte, item *systray.MenuItem) {
+			for {
+				select {
+				case <-a.stopCh:
+					return
+				case <-item.ClickedCh:
+					if err := a.backend.SetProfile(pid); err == nil {
+						a.Refresh()
+					}
+				}
+			}
+		}(p.ID, mi)
+	}
+
+	systray.AddSeparator()
+	mGMode := systray.AddMenuItemCheckbox("G-Mode", "Toggle G-Mode (Fn+F9)", false)
+	go func() {
+		for {
+			select {
+			case <-a.stopCh:
+				return
+			case <-mGMode.ClickedCh:
+				if _, err := a.backend.ToggleGMode(); err == nil {
+					a.Refresh()
+				}
+			}
+		}
+	}()
 
 	update := func() {
 		st, err := a.backend.Status()
@@ -138,10 +196,34 @@ func (a *App) onReady() {
 			systray.SetTooltip("G15Ctrl - disconnected")
 			return
 		}
-		tooltip, tempLine, fanLine := FormatStatus(a.backend.Caps(), st)
+		tooltip, tempLine, fanLine := FormatStatus(caps, st)
 		systray.SetTooltip(tooltip)
 		mTemp.SetTitle(tempLine)
 		mFans.SetTitle(fanLine)
+
+		inGMode := st.Profile == hal.ProfileGMode
+		if !iconInitialized || inGMode != lastIconGMode {
+			if inGMode {
+				systray.SetIcon(gmodeIcon)
+			} else {
+				systray.SetIcon(normalIcon)
+			}
+			lastIconGMode = inGMode
+			iconInitialized = true
+		}
+
+		if inGMode {
+			mGMode.Check()
+		} else {
+			mGMode.Uncheck()
+		}
+		for _, pi := range profItems {
+			if !inGMode && st.Profile == pi.id {
+				pi.item.Check()
+			} else {
+				pi.item.Uncheck()
+			}
+		}
 	}
 
 	update()
