@@ -85,7 +85,8 @@ func commands() []command {
 var noArgRunner = runDefaultNoArgs
 
 func runDefaultNoArgs(out, errOut io.Writer) int {
-	if detachIfStandaloneConsole() {
+	detached := detachIfStandaloneConsole()
+	if detached || defaultOpenWindow() {
 		return runTrayCmd([]string{"--open"}, out, errOut)
 	}
 	return runTrayCmd(nil, out, errOut)

@@ -5,9 +5,9 @@ A lightweight, MIT-licensed replacement for the thermal functions of Alienware C
 | Attribute | Value |
 | --- | --- |
 | **Target Hardware** | Dell G15 5530 (BIOS `1.37.0`) |
-| **Platforms** | `windows/amd64` · `linux/amd64` |
+| **Platforms** | `windows/amd64` (native WebView2 desktop window) · `linux/amd64` (loopback web dashboard) |
 | **Toolchain** | Go `1.27.5` · `CGO_ENABLED=0` (static binary, no MSVC/GCC) |
-| **Network / Telemetry** | None — embedded loopback-only dashboard (`127.0.0.1:0`) |
+| **Network / Telemetry** | None — embedded loopback-only server (`127.0.0.1:0`) |
 | **License** | [MIT](LICENSE) |
 
 ---
@@ -20,7 +20,8 @@ A lightweight, MIT-licensed replacement for the thermal functions of Alienware C
 | **Kernel Requirement** | Built-in WMI via `go-ole` (locked COM thread) | Kernel `6.18` or backport with G15 5530 support (read-only if absent) |
 | **Discovered Fans** | `0x32` (CPU Fan → sensor `0x01`), `0x33` (GPU Fan → sensor `0x06`) | Discovered dynamically from `fan*_input` / `fan*_boost` |
 | **Discovered Sensors** | `0x01` (CPU), `0x06` (GPU) | Discovered dynamically from `temp*_input` |
-| **Thermal Profiles** | `0xA5` Battery · `0xA3` Quiet · `0xA0` Balanced\* · `0xA1` Performance · `0x00` Custom · `0xAB` G-Mode | `choices` read at runtime (`performance` maps to single G-Mode control) |
+| **Thermal Profiles** | `0xA5` Battery · `0xA3` Quiet · `0xA0` Balanced\* · `0xA1` Performance · `0x00` Custom · `0xAB` G-Mode (active firmware profile synced and preserved on start/exit) | `choices` read at runtime (`performance` maps to single G-Mode control) |
+| **Charging Modes** | `root\dcim\sysman\biosattributes` (`Adaptive`, `Always AC`, `ExpressCharge`, `Standard`, `Custom` 50–95% / 55–100%) | `/sys/class/power_supply/BAT*/charge_types` & `charge_control_*_threshold` |
 | **Fan Boost & Game Shift** | `has_boost=true` · `has_gameshift=true` (G-Mode reports `boost=100`) | `fan*_boost` supported if exposed; Game Shift omitted (single G-Mode control) |
 | **G-Mode Hotkey** | `Fn+F9` verified as `F17` (`vk=0x80`), global `MOD_NOREPEAT` | Non-exclusive evdev default `KEY_PERFORMANCE` (`701`) |
 | **Crash Recovery** | Detached watchdog verified `< 3 s` after `taskkill /F` | `systemd` `ExecStopPost=/usr/local/bin/g15ctrl reset` |
@@ -55,7 +56,8 @@ internal/daemon/      2 s polling loop, AWCC conflict lock, curve loop, failsafe
 internal/safety/      Single-instance lock, Windows watchdog & CleanExitEvent, shutdown/console handlers, power monitors, autostart
 internal/hotkey/      Windows RegisterHotKey (F17), Linux non-exclusive evdev listener, debounce & single-toggle controller
 internal/tray/        fyne.io/systray applet, pure-Go PNG/ICO icons, mode notifications, Linux IPC client
-internal/dashboard/   Loopback HTTP server, security middleware, embedded HTML/CSS/SVG/JS UI (go:embed)
+internal/winui/      Pure-Go native Windows WebView2 window wrapper (Windows only)
+internal/dashboard/   Loopback HTTP server, security middleware, embedded minimalist dark UI (go:embed)
 internal/ipc/         Newline-delimited JSON Unix socket protocol + SO_PEERCRED peer verification (Linux)
 internal/config/      JSON config load, safe-bound validation, and atomic temp+sync+rename save
 internal/logutil/     Rotating file writer
@@ -113,15 +115,17 @@ Endpoints: `GET /api/status` · `POST /api/profile` (rate-limited) · `POST /api
 
 ### Windows (Portable)
 
-Extract `g15ctrl-<version>-windows-amd64.zip` to any folder. The embedded manifest requests UAC elevation (`requireAdministrator`). Double-clicking `g15ctrl.exe` starts the tray applet cleanly without leaving a console window and opens the local dashboard automatically.
+Extract `g15ctrl-<version>-windows-amd64.zip` to any folder. The embedded manifest requests UAC elevation (`requireAdministrator`). Double-clicking `g15ctrl.exe` opens the native G15Ctrl desktop window (WebView2 — no browser tab, no console window) and runs the tray applet in the background. Closing the window hides back to the tray; clicking the tray icon option or launching `g15ctrl.exe` again brings the window to the front.
 
 ```powershell
-# Launch system tray (watchdog, power monitor, F17 hotkey, and dashboard launcher)
+# Launch system tray (watchdog, power monitor, F17 hotkey, and native window launcher)
 .\g15ctrl.exe tray
 
 # CLI commands
-.\g15ctrl.exe status               # Active profile, Game Shift, temps, RPM, boost
+.\g15ctrl.exe status               # Active profile, Game Shift, temps, RPM, boost, charge mode
 .\g15ctrl.exe mode balanced        # battery, quiet, balanced, performance, custom, gmode, or hex ID (e.g. 0xA0)
+.\g15ctrl.exe charge               # Show battery charging mode, custom thresholds, and battery %
+.\g15ctrl.exe charge adaptive      # adaptive, always-ac, express, standard, or custom <start> <stop>
 .\g15ctrl.exe gmode on             # on, off, or toggle
 .\g15ctrl.exe reset                # Clear boost to 0 and restore Balanced (0xA0)
 .\g15ctrl.exe probe                # Read-only hardware discovery report
@@ -230,6 +234,8 @@ Requires Go `1.27+` only (`CGO_ENABLED=0`, no C compiler or Visual Studio). The 
 | --- | --- | --- | --- |
 | `fyne.io/systray` | `v1.12.2` | Apache-2.0 | Cross-platform system tray icon & menu |
 | `github.com/go-ole/go-ole` | `v1.3.0` | MIT | Windows COM/WMI bindings (no CGo) |
+| `github.com/jchv/go-webview2` | `v0.0.0-20260205173254-56598839c808` | MIT | Pure-Go native Windows WebView2 window (no CGo) |
+| `github.com/jchv/go-winloader` | `v0.0.0-20250406163304-c1995be93bd1` | ISC | In-memory PE loader for embedded `WebView2Loader.dll` |
 | `github.com/godbus/dbus/v5` | `v5.1.0` | BSD-2-Clause | Pure-Go DBus transport for Linux tray |
 | `golang.org/x/sys` | `v0.15.0` | BSD-3-Clause | OS primitives (mutex, tokens, Toolhelp32) |
 

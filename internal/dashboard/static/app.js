@@ -3,14 +3,27 @@
   const origin = window.location.origin;
 
   const modeBadge = document.getElementById("mode-badge");
-  const tempsEl = document.getElementById("temps");
-  const fansEl = document.getElementById("fans");
-  const profilesEl = document.getElementById("profiles");
-  const gmodeBtn = document.getElementById("gmode-btn");
-  const resetBtn = document.getElementById("reset-btn");
+  const pillCpu = document.getElementById("pill-cpu");
+  const pillGpu = document.getElementById("pill-gpu");
+  const pillFans = document.getElementById("pill-fans");
+  const pillBatt = document.getElementById("pill-batt");
   const readonlyBanner = document.getElementById("readonly-banner");
   const feedbackEl = document.getElementById("feedback");
   const themeBtn = document.getElementById("theme-toggle");
+
+  const tabBtns = Array.from(document.querySelectorAll(".tab"));
+  const panels = {
+    thermal: document.getElementById("panel-thermal"),
+    charging: document.getElementById("panel-charging"),
+    curve: document.getElementById("panel-curve"),
+  };
+
+  const thermalCardsEl = document.getElementById("thermal-cards");
+  const resetBtn = document.getElementById("reset-btn");
+
+  const chargeMetaEl = document.getElementById("charge-meta");
+  const chargeUnsupportedEl = document.getElementById("charge-unsupported");
+  const chargeCardsEl = document.getElementById("charge-cards");
 
   const curveEnabledEl = document.getElementById("curve-enabled");
   const curveSvgEl = document.getElementById("curve-svg");
@@ -19,17 +32,86 @@
   const curveSaveBtn = document.getElementById("curve-save");
   const failsafeInfoEl = document.getElementById("failsafe-info");
 
-  let lastProfilesKey = "";
+  const ICONS = {
+    battery: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>`,
+    quiet: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`,
+    balanced: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 12h2l2-4 2 8 2-4h2"/></svg>`,
+    performance: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
+    gmode: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
+    custom: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>`,
+    adaptive: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`,
+    alwaysAC: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`,
+    express: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+    standard: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 12l3-4"/></svg>`,
+  };
+
+  const THERMAL_META = {
+    0xA5: { icon: ICONS.battery, desc: "Minimizes power draw and fan activity to maximize battery runtime." },
+    0xA3: { icon: ICONS.quiet, desc: "Processor and cooling fan speed are adjusted to reduce fan noise." },
+    0xA0: { icon: ICONS.balanced, desc: "Standard setting balancing performance, fan noise, and temperature." },
+    0xA1: { icon: ICONS.performance, desc: "Processor and cooling fan speed are increased for higher performance." },
+    0xAB: { icon: ICONS.gmode, desc: "Maximum thermal headroom and boosted fan cooling for heavy loads." },
+    0x00: { icon: ICONS.custom, desc: "User-defined custom fan boost preset." },
+  };
+
+  const CHARGE_META = {
+    Adaptive: {
+      title: "Adaptive",
+      icon: ICONS.adaptive,
+      recommended: true,
+      desc: "Let the system adaptively optimize your battery settings based on your typical usage pattern.",
+    },
+    PrimAcUse: {
+      title: "Always AC",
+      icon: ICONS.alwaysAC,
+      desc: "For users who primarily operate their system while plugged into an external power source.",
+    },
+    Express: {
+      title: "ExpressCharge™",
+      icon: ICONS.express,
+      desc: "Recommended for users who need the battery charged over a short period of time.",
+    },
+    Standard: {
+      title: "Standard",
+      icon: ICONS.standard,
+      desc: "For users who switch between battery power and an external power source.",
+    },
+    Custom: {
+      title: "Custom",
+      icon: ICONS.custom,
+      desc: "For advanced users that desire greater control over when their battery starts and stops charging.",
+    },
+  };
+
+  let lastThermalKey = "";
+  let lastChargeKey = "";
+  let lastReadOnly = false;
   let curvePoints = [];
   let liveMaxTemp = null;
-  let lastReadOnly = false;
+  let customDraft = { start: 70, stop: 80, dirty: false };
+  let chargeBounds = { minStart: 50, maxStart: 95, minStop: 55, maxStop: 100 };
 
+  // Theme toggle (dark default)
   themeBtn.addEventListener("click", () => {
     const root = document.documentElement;
-    const isDark = root.getAttribute("data-theme") === "dark" ||
-      (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    root.setAttribute("data-theme", isDark ? "light" : "dark");
+    const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
   });
+
+  // Tab switching
+  for (const btn of tabBtns) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      for (const b of tabBtns) {
+        const active = b.dataset.tab === target;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      }
+      for (const [key, panel] of Object.entries(panels)) {
+        panel.classList.toggle("active", key === target);
+      }
+    });
+  }
 
   function setFeedback(msg) {
     feedbackEl.textContent = msg || "";
@@ -45,29 +127,10 @@
     return id === st.balanced_id ? "Balanced" : "0x" + id.toString(16).toUpperCase();
   }
 
-  function renderMetrics(container, items) {
-    container.innerHTML = "";
-    for (const item of items) {
-      const card = document.createElement("div");
-      card.className = "metric";
-      const lbl = document.createElement("div");
-      lbl.className = "label";
-      lbl.textContent = item.label;
-      const val = document.createElement("div");
-      val.className = "value";
-      val.textContent = item.value;
-      card.appendChild(lbl);
-      card.appendChild(val);
-      container.appendChild(card);
-    }
-  }
-
   async function api(path, method = "GET", body = null) {
     const opts = {
       method,
-      headers: {
-        "X-G15Ctrl-Token": token,
-      },
+      headers: { "X-G15Ctrl-Token": token },
     };
     if (body !== null) {
       opts.headers["Content-Type"] = "application/json";
@@ -85,8 +148,231 @@
     return data;
   }
 
+  function buildThermalCards(st) {
+    const items = (st.profiles || []).filter((p) => p.ID !== 0xAB && p.ID !== 0x00);
+    if (st.has_gameshift || (st.profiles || []).some((p) => p.ID === 0xAB)) {
+      items.push({ ID: 0xAB, Name: "G-Mode" });
+    }
+    const key = items.map((p) => p.ID).join(",");
+    if (key === lastThermalKey) return;
+    lastThermalKey = key;
+
+    thermalCardsEl.innerHTML = "";
+    for (const p of items) {
+      const meta = THERMAL_META[p.ID] || {
+        icon: ICONS.balanced,
+        desc: "Firmware-managed thermal profile.",
+      };
+      const card = document.createElement("div");
+      card.className = p.ID === 0xAB ? "mode-card gmode" : "mode-card";
+      card.dataset.id = String(p.ID);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mode-card-btn";
+
+      const icon = document.createElement("span");
+      icon.className = "mode-icon";
+      icon.innerHTML = meta.icon;
+
+      const body = document.createElement("div");
+      body.className = "mode-body";
+
+      const titleRow = document.createElement("div");
+      titleRow.className = "mode-title-row";
+      const title = document.createElement("span");
+      title.className = "mode-title";
+      title.textContent = labelForProfile(st, p.ID);
+      titleRow.appendChild(title);
+      if (p.ID === 0xAB) {
+        const hk = document.createElement("span");
+        hk.className = "hotkey-tag";
+        hk.textContent = "Fn+F9";
+        titleRow.appendChild(hk);
+      }
+
+      const desc = document.createElement("p");
+      desc.className = "mode-desc";
+      desc.textContent = meta.desc;
+
+      body.append(titleRow, desc);
+      btn.append(icon, body);
+      btn.addEventListener("click", async () => {
+        try {
+          if (p.ID === 0xAB) {
+            const res = await api("/api/gmode", "POST", {});
+            setFeedback(res.gmode ? "G-Mode enabled" : "G-Mode disabled");
+          } else {
+            await api("/api/profile", "POST", { id: p.ID });
+            setFeedback(`Thermal mode set to ${labelForProfile(st, p.ID)}`);
+          }
+          await poll();
+        } catch (err) {
+          setFeedback(err.message);
+        }
+      });
+
+      card.appendChild(btn);
+      thermalCardsEl.appendChild(card);
+    }
+  }
+
+  function buildChargeCards(ch) {
+    const modes = ch.modes || [];
+    const key = modes.join(",");
+    if (key === lastChargeKey) return;
+    lastChargeKey = key;
+
+    chargeCardsEl.innerHTML = "";
+    for (const mode of modes) {
+      const meta = CHARGE_META[mode] || { title: mode, icon: ICONS.standard, desc: "" };
+      const card = document.createElement("div");
+      card.className = "mode-card";
+      card.dataset.mode = mode;
+
+      if (meta.recommended) {
+        const badge = document.createElement("span");
+        badge.className = "rec-badge";
+        badge.textContent = "RECOMMENDED";
+        card.appendChild(badge);
+      }
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mode-card-btn";
+
+      const icon = document.createElement("span");
+      icon.className = "mode-icon";
+      icon.innerHTML = meta.icon;
+
+      const body = document.createElement("div");
+      body.className = "mode-body";
+
+      const titleRow = document.createElement("div");
+      titleRow.className = "mode-title-row";
+      const title = document.createElement("span");
+      title.className = "mode-title";
+      title.textContent = meta.title;
+      titleRow.appendChild(title);
+
+      const desc = document.createElement("p");
+      desc.className = "mode-desc";
+      desc.textContent = meta.desc;
+
+      body.append(titleRow, desc);
+      btn.append(icon, body);
+
+      btn.addEventListener("click", async () => {
+        try {
+          if (mode === "Custom") {
+            const payload = {
+              mode: "Custom",
+              custom_start: customDraft.start,
+              custom_stop: customDraft.stop,
+            };
+            await api("/api/charge", "POST", payload);
+            customDraft.dirty = false;
+            setFeedback(`Charging mode set to Custom (${customDraft.start}–${customDraft.stop}%)`);
+          } else {
+            await api("/api/charge", "POST", { mode });
+            setFeedback(`Charging mode set to ${meta.title}`);
+          }
+          await poll();
+        } catch (err) {
+          setFeedback(err.message);
+        }
+      });
+
+      card.appendChild(btn);
+
+      if (mode === "Custom") {
+        const panel = document.createElement("div");
+        panel.className = "custom-panel hidden";
+        panel.id = "custom-charge-panel";
+        panel.innerHTML = `
+          <div class="threshold-grid">
+            <div class="threshold-field">
+              <div class="threshold-label">
+                <span>Start charging below</span>
+                <span id="custom-start-val">${customDraft.start}%</span>
+              </div>
+              <input id="custom-start-range" type="range" min="${chargeBounds.minStart}" max="${chargeBounds.maxStart}" step="1" value="${customDraft.start}">
+            </div>
+            <div class="threshold-field">
+              <div class="threshold-label">
+                <span>Stop charging at</span>
+                <span id="custom-stop-val">${customDraft.stop}%</span>
+              </div>
+              <input id="custom-stop-range" type="range" min="${chargeBounds.minStop}" max="${chargeBounds.maxStop}" step="1" value="${customDraft.stop}">
+            </div>
+          </div>
+          <div class="custom-actions">
+            <span class="custom-hint">Minimum 5% gap between start and stop thresholds.</span>
+            <button id="custom-apply-btn" type="button" class="ghost-btn">Apply Thresholds</button>
+          </div>
+        `;
+        card.appendChild(panel);
+
+        const startIn = panel.querySelector("#custom-start-range");
+        const stopIn = panel.querySelector("#custom-stop-range");
+        const startLbl = panel.querySelector("#custom-start-val");
+        const stopLbl = panel.querySelector("#custom-stop-val");
+        const applyBtn = panel.querySelector("#custom-apply-btn");
+
+        startIn.addEventListener("input", () => {
+          customDraft.dirty = true;
+          let s = Number(startIn.value);
+          let e = Number(stopIn.value);
+          if (e - s < 5) {
+            e = Math.min(chargeBounds.maxStop, s + 5);
+            s = Math.min(s, e - 5);
+            startIn.value = String(s);
+            stopIn.value = String(e);
+          }
+          customDraft.start = s;
+          customDraft.stop = e;
+          startLbl.textContent = `${s}%`;
+          stopLbl.textContent = `${e}%`;
+        });
+
+        stopIn.addEventListener("input", () => {
+          customDraft.dirty = true;
+          let s = Number(startIn.value);
+          let e = Number(stopIn.value);
+          if (e - s < 5) {
+            s = Math.max(chargeBounds.minStart, e - 5);
+            e = Math.max(e, s + 5);
+            startIn.value = String(s);
+            stopIn.value = String(e);
+          }
+          customDraft.start = s;
+          customDraft.stop = e;
+          startLbl.textContent = `${s}%`;
+          stopLbl.textContent = `${e}%`;
+        });
+
+        applyBtn.addEventListener("click", async () => {
+          try {
+            await api("/api/charge", "POST", {
+              mode: "Custom",
+              custom_start: customDraft.start,
+              custom_stop: customDraft.stop,
+            });
+            customDraft.dirty = false;
+            setFeedback(`Custom thresholds saved (${customDraft.start}–${customDraft.stop}%)`);
+            await poll();
+          } catch (err) {
+            setFeedback(err.message);
+          }
+        });
+      }
+
+      chargeCardsEl.appendChild(card);
+    }
+  }
+
   function renderCurveSVG() {
-    const w = 420, h = 180, padL = 36, padR = 14, padT = 14, padB = 26;
+    const w = 560, h = 200, padL = 38, padR = 16, padT = 16, padB = 28;
     const minT = 20, maxT = 110;
     const maxB = Math.max(100, ...curvePoints.map((p) => p.boost || 0));
     const sx = (t) => padL + ((Math.max(minT, Math.min(maxT, t)) - minT) / (maxT - minT)) * (w - padL - padR);
@@ -101,17 +387,16 @@
       curveSvgEl.appendChild(el);
     };
 
-    // Grid lines & labels
     for (const t of [20, 40, 60, 80, 100]) {
       const x = sx(t);
       add("line", { x1: x, y1: padT, x2: x, y2: h - padB, stroke: "var(--border)", "stroke-width": 1 });
-      add("text", { x, y: h - 8, fill: "var(--muted)", "font-size": 10, "text-anchor": "middle" }, `${t}°`);
+      add("text", { x, y: h - 9, fill: "var(--muted)", "font-size": 10, "text-anchor": "middle" }, `${t}°`);
     }
     for (const frac of [0, 0.5, 1]) {
       const b = Math.round(maxB * frac);
       const y = sy(b);
       add("line", { x1: padL, y1: y, x2: w - padR, y2: y, stroke: "var(--border)", "stroke-width": 1 });
-      add("text", { x: padL - 6, y: y + 3, fill: "var(--muted)", "font-size": 10, "text-anchor": "end" }, String(b));
+      add("text", { x: padL - 7, y: y + 3, fill: "var(--muted)", "font-size": 10, "text-anchor": "end" }, String(b));
     }
 
     if (curvePoints.length >= 2) {
@@ -134,8 +419,7 @@
       row.className = "curve-row";
 
       const tLbl = document.createElement("span");
-      tLbl.className = "muted";
-      tLbl.textContent = "°C:";
+      tLbl.textContent = "°C";
       const tIn = document.createElement("input");
       tIn.type = "number";
       tIn.min = "20";
@@ -148,8 +432,7 @@
       });
 
       const bLbl = document.createElement("span");
-      bLbl.className = "muted";
-      bLbl.textContent = "Boost:";
+      bLbl.textContent = "Boost";
       const bIn = document.createElement("input");
       bIn.type = "number";
       bIn.min = "0";
@@ -163,6 +446,7 @@
 
       const rm = document.createElement("button");
       rm.type = "button";
+      rm.className = "ghost-btn";
       rm.textContent = "Remove";
       rm.disabled = lastReadOnly || curvePoints.length <= 2;
       rm.addEventListener("click", () => {
@@ -187,7 +471,7 @@
         curvePoints = data.curve.points.map((p) => ({ temp_c: p.temp_c, boost: p.boost }));
       }
       if (data.failsafe_cpu_c) {
-        failsafeInfoEl.textContent = `Failsafe: CPU ≥ ${data.failsafe_cpu_c}°C / GPU ≥ ${data.failsafe_gpu_c}°C (release −${data.failsafe_release_diff}°C)`;
+        failsafeInfoEl.textContent = `Failsafe CPU ≥ ${data.failsafe_cpu_c}°C · GPU ≥ ${data.failsafe_gpu_c}°C`;
       }
       renderCurveRows();
       renderCurveSVG();
@@ -217,98 +501,123 @@
     }
   });
 
+  resetBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/reset", "POST", {});
+      setFeedback("Reset to Safe Auto (Balanced)");
+      await poll();
+    } catch (err) {
+      setFeedback(err.message);
+    }
+  });
+
   function renderStatus(st) {
     const inGMode = st.profile === 0xAB;
     lastReadOnly = Boolean(st.read_only);
     modeBadge.textContent = labelForProfile(st, st.profile);
-    modeBadge.className = inGMode ? "badge gmode" : "badge";
+    modeBadge.className = inGMode ? "pill gmode" : "pill";
+
     if (st.read_only) {
       readonlyBanner.textContent = st.awcc_process
-        ? `AWCC is running (${st.awcc_process}) — dashboard is read-only.`
-        : "AWCC is running — dashboard is read-only.";
+        ? `AWCC is running (${st.awcc_process}) — read-only mode.`
+        : "AWCC is running — read-only mode.";
     }
     readonlyBanner.classList.toggle("hidden", !st.read_only);
 
+    // Telemetry strip
     let maxT = null;
-    const temps = (st.sensors || []).map((s) => {
-      const v = st.temps && st.temps[s.ID] !== undefined ? st.temps[s.ID] : null;
-      if (v !== null && (maxT === null || v > maxT)) maxT = v;
-      return {
-        label: s.Name || `Sensor ${s.ID}`,
-        value: v !== null ? `${v} °C` : "--",
-      };
-    });
+    const sensors = st.sensors || [];
+    if (sensors[0] && st.temps && st.temps[sensors[0].ID] !== undefined) {
+      const v = st.temps[sensors[0].ID];
+      pillCpu.textContent = `CPU ${v}°`;
+      maxT = v;
+    }
+    if (sensors[1] && st.temps && st.temps[sensors[1].ID] !== undefined) {
+      const v = st.temps[sensors[1].ID];
+      pillGpu.textContent = `GPU ${v}°`;
+      if (maxT === null || v > maxT) maxT = v;
+    }
     liveMaxTemp = maxT;
-    renderMetrics(tempsEl, temps);
     renderCurveSVG();
 
-    const fans = (st.fans || []).map((f) => {
-      const rpm = st.rpms && st.rpms[f.ID] !== undefined ? `${st.rpms[f.ID]} RPM` : "--";
-      const boost = st.has_boost && st.boosts && st.boosts[f.ID] !== undefined ? ` (boost ${st.boosts[f.ID]})` : "";
-      return {
-        label: f.Name || `Fan ${f.ID}`,
-        value: rpm + boost,
-      };
+    const fanVals = (st.fans || []).map((f) => {
+      return st.rpms && st.rpms[f.ID] !== undefined ? `${st.rpms[f.ID]}` : "--";
     });
-    renderMetrics(fansEl, fans);
+    if (fanVals.length > 0) {
+      pillFans.textContent = `${fanVals.join(" / ")} RPM`;
+    }
 
-    const list = (st.profiles || []).filter((p) => p.ID !== 0xAB);
-    const key = list.map((p) => p.ID).join(",");
-    if (key !== lastProfilesKey) {
-      profilesEl.innerHTML = "";
-      for (const p of list) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.dataset.id = String(p.ID);
-        btn.textContent = labelForProfile(st, p.ID);
-        btn.addEventListener("click", async () => {
-          try {
-            await api("/api/profile", "POST", { id: p.ID });
-            setFeedback(`Switched to ${labelForProfile(st, p.ID)}`);
-            await poll();
-          } catch (err) {
-            setFeedback(err.message);
-          }
-        });
-        profilesEl.appendChild(btn);
+    // Thermal cards
+    buildThermalCards(st);
+    for (const card of thermalCardsEl.querySelectorAll(".mode-card")) {
+      const id = Number(card.dataset.id);
+      const isActive = id === 0xAB ? inGMode : !inGMode && st.profile === id;
+      card.classList.toggle("active", isActive);
+      card.classList.toggle("disabled", lastReadOnly);
+      const btn = card.querySelector("button");
+      if (btn) btn.disabled = lastReadOnly;
+    }
+    resetBtn.disabled = lastReadOnly;
+
+    // Charging cards
+    const ch = st.charge;
+    if (ch && ch.supported) {
+      chargeUnsupportedEl.classList.add("hidden");
+      chargeBounds = {
+        minStart: ch.min_start || 50,
+        maxStart: ch.max_start || 95,
+        minStop: ch.min_stop || 55,
+        maxStop: ch.max_stop || 100,
+      };
+      if (!customDraft.dirty) {
+        if (ch.custom_start > 0) customDraft.start = ch.custom_start;
+        if (ch.custom_stop > 0) customDraft.stop = ch.custom_stop;
       }
-      lastProfilesKey = key;
+
+      if (ch.battery_pct >= 0) {
+        const stateTxt = ch.charging ? "Charging" : ch.ac_online ? "Plugged in" : "On battery";
+        pillBatt.textContent = `${ch.battery_pct}%`;
+        pillBatt.classList.remove("hidden");
+        chargeMetaEl.textContent = `${ch.battery_pct}% · ${stateTxt}`;
+      } else {
+        pillBatt.classList.add("hidden");
+        chargeMetaEl.textContent = "";
+      }
+
+      buildChargeCards(ch);
+      for (const card of chargeCardsEl.querySelectorAll(".mode-card")) {
+        const active = card.dataset.mode === ch.mode;
+        card.classList.toggle("active", active);
+        const btn = card.querySelector(".mode-card-btn");
+        if (btn) btn.disabled = false;
+      }
+
+      const customPanel = document.getElementById("custom-charge-panel");
+      if (customPanel) {
+        customPanel.classList.toggle("hidden", ch.mode !== "Custom");
+        const startIn = customPanel.querySelector("#custom-start-range");
+        const stopIn = customPanel.querySelector("#custom-stop-range");
+        const startLbl = customPanel.querySelector("#custom-start-val");
+        const stopLbl = customPanel.querySelector("#custom-stop-val");
+        if (startIn && !customDraft.dirty) {
+          startIn.value = String(customDraft.start);
+          stopIn.value = String(customDraft.stop);
+          startLbl.textContent = `${customDraft.start}%`;
+          stopLbl.textContent = `${customDraft.stop}%`;
+        }
+      }
+    } else {
+      chargeUnsupportedEl.classList.remove("hidden");
+      chargeCardsEl.innerHTML = "";
+      lastChargeKey = "";
+      pillBatt.classList.add("hidden");
+      chargeMetaEl.textContent = "";
     }
 
-    for (const btn of profilesEl.querySelectorAll("button")) {
-      const id = Number(btn.dataset.id);
-      btn.classList.toggle("active", !inGMode && st.profile === id);
-      btn.disabled = st.read_only;
-    }
-
-    gmodeBtn.classList.toggle("active", inGMode);
-    gmodeBtn.textContent = inGMode ? "G-Mode: ON" : "G-Mode: OFF";
-    gmodeBtn.disabled = st.read_only;
-    resetBtn.disabled = st.read_only;
     curveEnabledEl.disabled = lastReadOnly;
     curveAddBtn.disabled = lastReadOnly;
     curveSaveBtn.disabled = lastReadOnly;
   }
-
-  gmodeBtn.addEventListener("click", async () => {
-    try {
-      const res = await api("/api/gmode", "POST", {});
-      setFeedback(res.gmode ? "G-Mode enabled" : "G-Mode disabled");
-      await poll();
-    } catch (err) {
-      setFeedback(err.message);
-    }
-  });
-
-  resetBtn.addEventListener("click", async () => {
-    try {
-      await api("/api/reset", "POST", {});
-      setFeedback("Reset to Safe Auto");
-      await poll();
-    } catch (err) {
-      setFeedback(err.message);
-    }
-  });
 
   loadCurve();
   poll();
