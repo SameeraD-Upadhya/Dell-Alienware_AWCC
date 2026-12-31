@@ -15,7 +15,7 @@ import (
 
 const (
 	evKey            uint16 = 1
-	inputEventSize64        = 24
+	inputEventSize64 int    = 24
 )
 
 // CaptureKeys opens /dev/input/event* non-exclusively (no EVIOCGRAB) and prints
