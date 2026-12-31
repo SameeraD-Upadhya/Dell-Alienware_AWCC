@@ -12,9 +12,10 @@ import (
 )
 
 var (
-	backendFactory = openPlatformBackend
-	awccCheck      = core.IsAWCCRunning
-	elevatedCheck  = core.IsElevated
+	backendFactory       = openPlatformBackend
+	chargeBackendFactory = hal.OpenPlatformChargeBackend
+	awccCheck            = core.IsAWCCRunning
+	elevatedCheck        = core.IsElevated
 )
 
 func checkWriteAllowed(errOut io.Writer) bool {
@@ -77,6 +78,96 @@ func runStatusCmd(_ []string, out, errOut io.Writer) int {
 		} else {
 			fmt.Fprintf(out, "fan 0x%02X (%s): %d RPM\n", f.ID, f.Name, rpm)
 		}
+	}
+	cb := chargeBackendFactory()
+	defer cb.Close()
+	if ch, err := cb.ReadCharge(); err == nil && ch.Supported {
+		extra := ""
+		if ch.Mode == hal.ChargeModeCustom {
+			extra = fmt.Sprintf(" (%d-%d%%)", ch.CustomStart, ch.CustomStop)
+		}
+		if ch.BatteryPct >= 0 {
+			fmt.Fprintf(out, "charge: %s%s, battery %d%%\n", hal.ChargeModeLabel(ch.Mode), extra, ch.BatteryPct)
+		} else {
+			fmt.Fprintf(out, "charge: %s%s\n", hal.ChargeModeLabel(ch.Mode), extra)
+		}
+	}
+	return 0
+}
+
+func runChargeCmd(args []string, out, errOut io.Writer) int {
+	cb := chargeBackendFactory()
+	defer cb.Close()
+
+	if len(args) == 0 || strings.EqualFold(args[0], "status") {
+		st, err := cb.ReadCharge()
+		if err != nil {
+			fmt.Fprintf(errOut, "read charge: %v\n", err)
+			return 1
+		}
+		if !st.Supported {
+			fmt.Fprintln(errOut, "battery charging control is not supported on this hardware")
+			return 1
+		}
+		fmt.Fprintf(out, "charge_mode: %s (%s)\n", st.Mode, hal.ChargeModeLabel(st.Mode))
+		fmt.Fprintf(out, "custom_thresholds: %d-%d%% (bounds start %d-%d%%, stop %d-%d%%)\n",
+			st.CustomStart, st.CustomStop, st.MinStart, st.MaxStart, st.MinStop, st.MaxStop)
+		if st.BatteryPct >= 0 {
+			state := "discharging"
+			if st.Charging {
+				state = "charging"
+			} else if st.ACOnline {
+				state = "plugged in"
+			}
+			fmt.Fprintf(out, "battery: %d%% (%s)\n", st.BatteryPct, state)
+		}
+		return 0
+	}
+
+	if elevated, err := elevatedCheck(); err != nil || !elevated {
+		if runtime.GOOS == "windows" {
+			fmt.Fprintln(errOut, "administrator privileges required; run from an elevated terminal")
+		} else {
+			fmt.Fprintln(errOut, "root privileges required; run with sudo or as root")
+		}
+		return 1
+	}
+
+	mode, err := hal.ParseChargeMode(args[0])
+	if err != nil {
+		fmt.Fprintf(errOut, "%v\n", err)
+		return 1
+	}
+
+	var start, stop int
+	if mode == hal.ChargeModeCustom {
+		if len(args) != 3 {
+			fmt.Fprintln(errOut, "usage: g15ctrl charge custom <start%> <stop%>")
+			return 1
+		}
+		start, err = strconv.Atoi(args[1])
+		if err != nil {
+			fmt.Fprintf(errOut, "invalid start percentage %q\n", args[1])
+			return 1
+		}
+		stop, err = strconv.Atoi(args[2])
+		if err != nil {
+			fmt.Fprintf(errOut, "invalid stop percentage %q\n", args[2])
+			return 1
+		}
+	} else if len(args) != 1 {
+		fmt.Fprintln(errOut, "usage: g15ctrl charge [status | adaptive | always-ac | express | standard | custom <start> <stop>]")
+		return 1
+	}
+
+	if err := cb.SetChargeMode(mode, start, stop); err != nil {
+		fmt.Fprintf(errOut, "set charge mode: %v\n", err)
+		return 1
+	}
+	if mode == hal.ChargeModeCustom {
+		fmt.Fprintf(out, "charge mode set to Custom (%d-%d%%)\n", start, stop)
+	} else {
+		fmt.Fprintf(out, "charge mode set to %s\n", hal.ChargeModeLabel(mode))
 	}
 	return 0
 }

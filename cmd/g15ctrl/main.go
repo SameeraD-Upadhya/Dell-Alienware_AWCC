@@ -50,6 +50,11 @@ func commands() []command {
 			run:  runResetCmd,
 		},
 		{
+			name: "charge",
+			desc: "View or set battery charging mode (adaptive, always-ac, express, standard, custom)",
+			run:  runChargeCmd,
+		},
+		{
 			name: "watchdog",
 			desc: "Wait on parent process and reset to safe state on crash",
 			run:  runWatchdogCmd,

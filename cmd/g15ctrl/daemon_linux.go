@@ -75,6 +75,7 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 		}
 	case "status":
 		st := svc.LatestStatus()
+		ch := st.Charge
 		return ipc.Response{
 			OK:        true,
 			Profile:   st.Profile,
@@ -83,7 +84,14 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 			Temps:     st.Temps,
 			RPMs:      st.RPMs,
 			Boosts:    st.Boosts,
+			Charge:    &ch,
 		}
+	case "charge_set":
+		if err := svc.SetChargeMode(req.ChargeMode, req.ChargeStart, req.ChargeStop); err != nil {
+			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		ch := svc.LatestStatus().Charge
+		return ipc.Response{OK: true, Charge: &ch}
 	case "gmode":
 		entered, toggled, err := ctrl.HandlePress()
 		if err != nil {

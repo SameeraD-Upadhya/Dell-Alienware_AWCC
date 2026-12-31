@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/daemon"
+	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/safety"
 )
 
@@ -40,6 +41,9 @@ func runDaemonCmd(_ []string, out, errOut io.Writer) int {
 	}
 
 	svc := daemon.NewService(b, caps, daemon.DefaultPollInterval, awccCheck, logf)
+	cb := hal.OpenPlatformChargeBackend()
+	defer cb.Close()
+	svc.SetChargeBackend(cb)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

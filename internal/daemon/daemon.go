@@ -20,11 +20,13 @@ type Status struct {
 	Temps       map[byte]int
 	RPMs        map[byte]int
 	Boosts      map[byte]byte
+	Charge      hal.ChargeStatus
 }
 
 // Service manages polling, AWCC conflict read-only locking, and safe reset lifecycle.
 type Service struct {
 	backend      hal.Backend
+	charge       hal.ChargeBackend
 	caps         hal.Capabilities
 	machine      *core.Machine
 	limiter      *core.Limiter
@@ -60,6 +62,7 @@ func NewService(
 	}
 	return &Service{
 		backend:      b,
+		charge:       hal.NoopChargeBackend{},
 		caps:         caps,
 		machine:      core.NewMachine(),
 		limiter:      core.NewLimiter(nil),
@@ -72,8 +75,31 @@ func NewService(
 			Temps:  make(map[byte]int),
 			RPMs:   make(map[byte]int),
 			Boosts: make(map[byte]byte),
+			Charge: hal.ChargeStatus{BatteryPct: -1},
 		},
 	}
+}
+
+// SetChargeBackend attaches the platform battery charge mode backend.
+func (s *Service) SetChargeBackend(cb hal.ChargeBackend) {
+	if cb == nil {
+		cb = hal.NoopChargeBackend{}
+	}
+	s.mu.Lock()
+	s.charge = cb
+	s.mu.Unlock()
+}
+
+// SetChargeMode applies a battery charging mode and refreshes status immediately.
+func (s *Service) SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error {
+	s.mu.RLock()
+	cb := s.charge
+	s.mu.RUnlock()
+	if err := cb.SetChargeMode(mode, customStart, customStop); err != nil {
+		return err
+	}
+	s.PollNow()
+	return nil
 }
 
 func (s *Service) Backend() hal.Backend   { return s.backend }
@@ -153,7 +179,9 @@ func (s *Service) LatestStatus() Status {
 		Temps:       make(map[byte]int, len(s.latest.Temps)),
 		RPMs:        make(map[byte]int, len(s.latest.RPMs)),
 		Boosts:      make(map[byte]byte, len(s.latest.Boosts)),
+		Charge:      s.latest.Charge,
 	}
+	out.Charge.Modes = append([]hal.ChargeMode(nil), s.latest.Charge.Modes...)
 	for k, v := range s.latest.Temps {
 		out.Temps[k] = v
 	}
@@ -339,6 +367,7 @@ func (s *Service) checkAWCC() {
 func (s *Service) pollOnce() {
 	s.mu.RLock()
 	awccProc := s.awccProcess
+	cb := s.charge
 	s.mu.RUnlock()
 	st := Status{
 		ReadOnly:    s.machine.State() == core.StateReadOnly,
@@ -346,6 +375,10 @@ func (s *Service) pollOnce() {
 		Temps:       make(map[byte]int, len(s.caps.Sensors)),
 		RPMs:        make(map[byte]int, len(s.caps.Fans)),
 		Boosts:      make(map[byte]byte, len(s.caps.Fans)),
+		Charge:      hal.ChargeStatus{BatteryPct: -1},
+	}
+	if ch, err := cb.ReadCharge(); err == nil {
+		st.Charge = ch
 	}
 	if prof, err := s.backend.ReadProfile(); err == nil {
 		st.Profile = prof
