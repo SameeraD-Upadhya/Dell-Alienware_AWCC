@@ -45,18 +45,14 @@ func (w *windowsTrayBackend) Status() (tray.StatusView, error) {
 }
 
 func (w *windowsTrayBackend) SetProfile(id byte) error {
-	if w.svc.Machine().State() == core.StateReadOnly {
-		return hal.ErrReadOnly
-	}
-	if err := w.svc.Backend().SetProfile(id); err != nil {
-		return err
-	}
-	_ = w.svc.Machine().Transition(core.StateProfile)
-	return nil
+	return w.svc.SetProfile(id)
 }
 
 func (w *windowsTrayBackend) ToggleGMode() (bool, error) {
-	entered, _, err := w.ctrl.HandlePress()
+	entered, toggled, err := w.ctrl.HandlePress()
+	if err == nil && toggled {
+		w.svc.PollNow()
+	}
 	return entered, err
 }
 
@@ -69,6 +65,7 @@ func (w *windowsTrayBackend) Reset() error {
 	}
 	_ = w.svc.Machine().Transition(core.StateSafeAuto)
 	w.svc.Machine().MarkClean()
+	w.svc.PollNow()
 	return nil
 }
 

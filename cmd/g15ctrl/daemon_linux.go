@@ -85,9 +85,12 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 			Boosts:    st.Boosts,
 		}
 	case "gmode":
-		entered, _, err := ctrl.HandlePress()
+		entered, toggled, err := ctrl.HandlePress()
 		if err != nil {
 			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		if toggled {
+			svc.PollNow()
 		}
 		var prof byte
 		if entered {
@@ -131,6 +134,7 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 			return ipc.Response{OK: false, Error: err.Error()}
 		}
 		svc.Machine().MarkClean()
+		svc.PollNow()
 		return ipc.Response{OK: true, Message: "reset complete"}
 	case "mode":
 		if svc.Machine().State() == core.StateReadOnly {
@@ -148,12 +152,12 @@ func handleIPCRequest(svc *daemon.Service, ctrl *hotkey.ToggleController, req ip
 				return ipc.Response{OK: false, Error: err.Error()}
 			}
 			_ = svc.Machine().Transition(core.StateGMode)
+			svc.PollNow()
 			return ipc.Response{OK: true, Profile: id}
 		}
-		if err := svc.Backend().SetProfile(id); err != nil {
+		if err := svc.SetProfile(id); err != nil {
 			return ipc.Response{OK: false, Error: err.Error()}
 		}
-		_ = svc.Machine().Transition(core.StateProfile)
 		return ipc.Response{OK: true, Profile: id}
 	default:
 		return ipc.Response{OK: false, Error: "unknown command"}
