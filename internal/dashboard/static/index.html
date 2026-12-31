@@ -1,59 +1,90 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>G15Ctrl Dashboard</title>
+  <title>G15Ctrl</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <div>
-      <h1>G15Ctrl</h1>
-      <span id="mode-badge" class="badge">Loading…</span>
-    </div>
-    <button id="theme-toggle" type="button" aria-label="Toggle theme">Theme</button>
-  </header>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <span class="wordmark">G15Ctrl</span>
+        <span id="mode-badge" class="pill">Loading…</span>
+      </div>
 
-  <main>
+      <div class="telemetry" aria-label="Live system telemetry">
+        <span id="pill-cpu" class="stat-pill">CPU --°</span>
+        <span id="pill-gpu" class="stat-pill">GPU --°</span>
+        <span id="pill-fans" class="stat-pill">-- / -- RPM</span>
+        <span id="pill-batt" class="stat-pill hidden">--%</span>
+        <button id="theme-toggle" type="button" class="icon-btn" aria-label="Toggle theme" title="Toggle light/dark theme">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Control sections">
+      <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="thermal">Thermal</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="charging">Charging</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="curve">Fan Curve</button>
+    </nav>
+
     <div id="readonly-banner" class="banner hidden">
-      AWCC is running — dashboard is read-only.
+      AWCC is running — read-only mode.
     </div>
-    <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
 
-    <section class="card">
-      <h2>Temperatures</h2>
-      <div id="temps" class="grid"></div>
-    </section>
+    <main class="content">
+      <!-- THERMAL TAB -->
+      <section id="panel-thermal" class="panel active" role="tabpanel">
+        <div class="section-head">
+          <h2 class="eyebrow">THERMAL MODE</h2>
+          <button id="reset-btn" type="button" class="ghost-btn">Reset to Safe Auto</button>
+        </div>
+        <div id="thermal-cards" class="card-stack"></div>
+      </section>
 
-    <section class="card">
-      <h2>Fans</h2>
-      <div id="fans" class="grid"></div>
-    </section>
+      <!-- CHARGING TAB -->
+      <section id="panel-charging" class="panel" role="tabpanel">
+        <div class="section-head">
+          <h2 class="eyebrow">CHARGING MODE</h2>
+          <span id="charge-meta" class="meta-text"></span>
+        </div>
+        <div id="charge-unsupported" class="notice hidden">
+          Battery charging control is unavailable on this hardware or OS.
+        </div>
+        <div id="charge-cards" class="card-stack"></div>
+      </section>
 
-    <section class="card">
-      <h2>Controls</h2>
-      <div id="profiles" class="actions"></div>
-      <div class="actions">
-        <button id="gmode-btn" type="button" class="btn-gmode">G-Mode</button>
-        <button id="reset-btn" type="button" class="btn-reset">Reset to Safe Auto</button>
-      </div>
-    </section>
+      <!-- FAN CURVE TAB -->
+      <section id="panel-curve" class="panel" role="tabpanel">
+        <div class="section-head">
+          <h2 class="eyebrow">FAN CURVE</h2>
+          <span id="failsafe-info" class="meta-text"></span>
+        </div>
+        <div class="surface-box">
+          <div class="curve-top">
+            <label class="toggle-label">
+              <input id="curve-enabled" type="checkbox">
+              <span>Enable custom boost curve <span class="muted">(boost only — firmware stays in charge)</span></span>
+            </label>
+          </div>
+          <svg id="curve-svg" viewBox="0 0 560 200" class="curve-svg" role="img" aria-label="Fan boost curve"></svg>
+          <div id="curve-rows" class="curve-rows"></div>
+          <div class="curve-actions">
+            <button id="curve-add" type="button" class="ghost-btn">+ Add point</button>
+            <button id="curve-save" type="button" class="primary-btn">Save &amp; Apply</button>
+          </div>
+        </div>
+      </section>
+    </main>
 
-    <section class="card">
-      <h2>Fan Curve</h2>
-      <div class="curve-header">
-        <label><input id="curve-enabled" type="checkbox"> Enable custom fan curve (boost only)</label>
-        <span id="failsafe-info" class="muted"></span>
-      </div>
-      <svg id="curve-svg" viewBox="0 0 420 180" class="curve-svg" role="img" aria-label="Fan boost curve"></svg>
-      <div id="curve-rows" class="curve-rows"></div>
-      <div class="actions">
-        <button id="curve-add" type="button">Add point</button>
-        <button id="curve-save" type="button" class="active">Save &amp; Apply</button>
-      </div>
-    </section>
-  </main>
+    <footer id="feedback" class="feedback" role="status" aria-live="polite"></footer>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

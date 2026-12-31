@@ -1,10 +1,6 @@
 package main
 
 import (
-	"os/exec"
-	"runtime"
-	"sync"
-
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/core"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/dashboard"
 	"github.com/SameeraD-Upadhya/Dell-Alienware_AWCC/internal/hal"
@@ -49,55 +45,3 @@ func (a trayDashboardAdapter) SetChargeMode(mode hal.ChargeMode, start, stop int
 	return a.backend.SetChargeMode(mode, start, stop)
 }
 func (a trayDashboardAdapter) FailsafeLimits() (int, int, int) { return a.backend.FailsafeLimits() }
-
-type dashboardLauncher struct {
-	mu   sync.Mutex
-	srv  *dashboard.Server
-	ctrl dashboard.Controller
-	logf func(string, ...any)
-}
-
-func newDashboardLauncher(ctrl dashboard.Controller, logf func(string, ...any)) *dashboardLauncher {
-	return &dashboardLauncher{ctrl: ctrl, logf: logf}
-}
-
-func (l *dashboardLauncher) Open() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv != nil {
-		select {
-		case <-l.srv.Done():
-			l.srv = nil
-		default:
-			openBrowser(l.srv.URL())
-			return
-		}
-	}
-	srv, err := dashboard.NewServer(l.ctrl)
-	if err != nil {
-		l.logf("dashboard start failed: %v", err)
-		return
-	}
-	srv.Start()
-	l.srv = srv
-	l.logf("dashboard listening at http://%s (idle timeout %s)", srv.Addr(), dashboard.DefaultIdleTimeout)
-	openBrowser(srv.URL())
-}
-
-func (l *dashboardLauncher) Close() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv != nil {
-		_ = l.srv.Close()
-		l.srv = nil
-	}
-}
-
-func openBrowser(url string) {
-	switch runtime.GOOS {
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	default:
-		_ = exec.Command("xdg-open", url).Start()
-	}
-}

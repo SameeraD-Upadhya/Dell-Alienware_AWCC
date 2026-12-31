@@ -44,6 +44,7 @@ type App struct {
 	backend         Backend
 	onNotify        func(title, body string)
 	onOpenDashboard func()
+	openLabel       string
 	refreshCh       chan struct{}
 	stopCh          chan struct{}
 	stopOnce        sync.Once
@@ -53,14 +54,22 @@ func NewApp(b Backend, onNotify func(title, body string)) *App {
 	return &App{
 		backend:   b,
 		onNotify:  onNotify,
+		openLabel: "Open Dashboard",
 		refreshCh: make(chan struct{}, 1),
 		stopCh:    make(chan struct{}),
 	}
 }
 
-// SetOpenDashboard registers the handler for the "Open Dashboard" menu item.
+// SetOpenDashboard registers the handler for the open-window/dashboard menu item.
 func (a *App) SetOpenDashboard(fn func()) {
 	a.onOpenDashboard = fn
+}
+
+// SetOpenLabel customizes the tray menu label for opening the UI.
+func (a *App) SetOpenLabel(label string) {
+	if label != "" {
+		a.openLabel = label
+	}
 }
 
 // Refresh requests an immediate tray icon, tooltip, and menu update.
@@ -217,7 +226,7 @@ func (a *App) onReady() {
 
 	systray.AddSeparator()
 	if a.onOpenDashboard != nil {
-		mDash := systray.AddMenuItem("Open Dashboard", "Open local web dashboard")
+		mDash := systray.AddMenuItem(a.openLabel, "Open G15Ctrl")
 		go func() {
 			for {
 				select {
