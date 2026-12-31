@@ -21,20 +21,21 @@ const DefaultIdleTimeout = 5 * time.Minute
 
 // StatusPayload holds the JSON telemetry snapshot returned by /api/status.
 type StatusPayload struct {
-	Version      string        `json:"version"`
-	Profile      byte          `json:"profile"`
-	BalancedID   byte          `json:"balanced_id"`
-	GameShift    bool          `json:"gameshift"`
-	ReadOnly     bool          `json:"read_only"`
-	AWCCProcess  string        `json:"awcc_process,omitempty"`
-	HasBoost     bool          `json:"has_boost"`
-	HasGameShift bool          `json:"has_gameshift"`
-	Fans         []hal.Fan     `json:"fans"`
-	Sensors      []hal.Sensor  `json:"sensors"`
-	Profiles     []hal.Profile `json:"profiles"`
-	Temps        map[byte]int  `json:"temps"`
-	RPMs         map[byte]int  `json:"rpms"`
-	Boosts       map[byte]byte `json:"boosts"`
+	Version      string           `json:"version"`
+	Profile      byte             `json:"profile"`
+	BalancedID   byte             `json:"balanced_id"`
+	GameShift    bool             `json:"gameshift"`
+	ReadOnly     bool             `json:"read_only"`
+	AWCCProcess  string           `json:"awcc_process,omitempty"`
+	HasBoost     bool             `json:"has_boost"`
+	HasGameShift bool             `json:"has_gameshift"`
+	Fans         []hal.Fan        `json:"fans"`
+	Sensors      []hal.Sensor     `json:"sensors"`
+	Profiles     []hal.Profile    `json:"profiles"`
+	Temps        map[byte]int     `json:"temps"`
+	RPMs         map[byte]int     `json:"rpms"`
+	Boosts       map[byte]byte    `json:"boosts"`
+	Charge       hal.ChargeStatus `json:"charge"`
 }
 
 // Controller decouples the local HTTP dashboard from Windows or Linux backends.
@@ -46,6 +47,7 @@ type Controller interface {
 	Reset() error
 	GetCurve() core.Curve
 	SetCurve(c core.Curve) error
+	SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error
 	FailsafeLimits() (cpuC, gpuC, releaseOffset int)
 }
 
@@ -103,6 +105,7 @@ func NewServerWithIdle(ctrl Controller, idleTimeout time.Duration) (*Server, err
 	mux.HandleFunc("/api/gmode", s.handleGMode)
 	mux.HandleFunc("/api/reset", s.handleReset)
 	mux.HandleFunc("/api/curve", s.handleCurve)
+	mux.HandleFunc("/api/charge", s.handleCharge)
 	s.httpSrv = &http.Server{Handler: s.securityMiddleware(s.authMiddleware(mux))}
 	return s, nil
 }
@@ -336,6 +339,36 @@ func (s *Server) handleCurve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handleCharge(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.limiter.AllowWrite(); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return
+	}
+	var body struct {
+		Mode        hal.ChargeMode `json:"mode"`
+		CustomStart int            `json:"custom_start"`
+		CustomStop  int            `json:"custom_stop"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if !hal.IsAllowedChargeMode(body.Mode) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid charging mode %q", body.Mode)})
+		return
+	}
+	if err := s.ctrl.SetChargeMode(body.Mode, body.CustomStart, body.CustomStop); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.limiter.RecordWrite()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": body.Mode})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

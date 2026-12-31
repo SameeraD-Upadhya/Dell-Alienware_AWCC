@@ -53,14 +53,19 @@ func (c *LinuxIPCClient) Status() (StatusView, error) {
 	if !resp.OK {
 		return StatusView{}, errors.New(resp.Error)
 	}
-	return StatusView{
+	st := StatusView{
 		Profile:   resp.Profile,
 		GameShift: resp.GameShift,
 		ReadOnly:  resp.ReadOnly,
 		Temps:     resp.Temps,
 		RPMs:      resp.RPMs,
 		Boosts:    resp.Boosts,
-	}, nil
+		Charge:    hal.ChargeStatus{BatteryPct: -1},
+	}
+	if resp.Charge != nil {
+		st.Charge = *resp.Charge
+	}
+	return st, nil
 }
 
 func (c *LinuxIPCClient) SetProfile(id byte) error {
@@ -106,6 +111,22 @@ func (c *LinuxIPCClient) GetCurve() core.Curve {
 
 func (c *LinuxIPCClient) SetCurve(curve core.Curve) error {
 	resp, err := ipc.Send(c.socketPath, ipc.Request{Cmd: "curve_set", Curve: &curve})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return errors.New(resp.Error)
+	}
+	return nil
+}
+
+func (c *LinuxIPCClient) SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error {
+	resp, err := ipc.Send(c.socketPath, ipc.Request{
+		Cmd:         "charge_set",
+		ChargeMode:  mode,
+		ChargeStart: customStart,
+		ChargeStop:  customStop,
+	})
 	if err != nil {
 		return err
 	}

@@ -41,6 +41,7 @@ func (w *windowsTrayBackend) Status() (tray.StatusView, error) {
 		Temps:       st.Temps,
 		RPMs:        st.RPMs,
 		Boosts:      st.Boosts,
+		Charge:      st.Charge,
 	}, nil
 }
 
@@ -89,6 +90,10 @@ func (w *windowsTrayBackend) SetCurve(c core.Curve) error {
 		}
 	}
 	return nil
+}
+
+func (w *windowsTrayBackend) SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error {
+	return w.svc.SetChargeMode(mode, customStart, customStop)
 }
 
 func (w *windowsTrayBackend) FailsafeLimits() (int, int, int) {
@@ -151,6 +156,8 @@ func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
 	}
 
 	svc := daemon.NewService(b, caps, daemon.DefaultPollInterval, awccCheck, logf)
+	cb := hal.OpenPlatformChargeBackend()
+	svc.SetChargeBackend(cb)
 	svc.ConfigureThermal(cfg.Curve, cfg.FailsafeCPUC, cfg.FailsafeGPUC, cfg.FailsafeReleaseOffsetC)
 	ctrl := hotkey.NewToggleController(b, caps, svc.Machine(), svc.Limiter(), nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -172,6 +179,7 @@ func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
 			stopPower()
 			_ = ev.Signal()
 			_ = ev.Close()
+			_ = cb.Close()
 			_ = b.Close()
 			_ = lock.Release()
 		},

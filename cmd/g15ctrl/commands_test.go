@@ -121,3 +121,38 @@ func TestCLICommands(t *testing.T) {
 		t.Fatalf("reset incomplete: prof=0x%02X gs=%t boost=%d", m.Profile, m.GameShift, m.Boosts[0x32])
 	}
 }
+
+func TestCLIChargeCommand(t *testing.T) {
+	m := hal.NewMock()
+	mc := hal.NewMockCharge()
+	withMockBackend(t, m)
+	prevCB := chargeBackendFactory
+	chargeBackendFactory = func() hal.ChargeBackend { return mc }
+	t.Cleanup(func() { chargeBackendFactory = prevCB })
+
+	var out, errOut bytes.Buffer
+	if code := dispatch([]string{"charge"}, &out, &errOut); code != 0 {
+		t.Fatalf("charge status failed: %d %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "Adaptive") || !strings.Contains(out.String(), "82%") {
+		t.Fatalf("unexpected charge output: %s", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := dispatch([]string{"charge", "custom", "65", "85"}, &out, &errOut); code != 0 {
+		t.Fatalf("charge custom failed: %d %s", code, errOut.String())
+	}
+	if mc.Status.Mode != hal.ChargeModeCustom || mc.Status.CustomStart != 65 || mc.Status.CustomStop != 85 {
+		t.Fatalf("unexpected charge state: %+v", mc.Status)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := dispatch([]string{"charge", "express"}, &out, &errOut); code != 0 {
+		t.Fatalf("charge express failed: %d %s", code, errOut.String())
+	}
+	if mc.Status.Mode != hal.ChargeModeExpress {
+		t.Fatalf("expected Express, got %s", mc.Status.Mode)
+	}
+}

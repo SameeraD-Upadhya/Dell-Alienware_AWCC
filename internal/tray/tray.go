@@ -22,6 +22,7 @@ type StatusView struct {
 	Temps       map[byte]int
 	RPMs        map[byte]int
 	Boosts      map[byte]byte
+	Charge      hal.ChargeStatus
 }
 
 // Backend decouples the tray UI from direct Windows WMI or Linux IPC implementations.
@@ -33,6 +34,7 @@ type Backend interface {
 	Reset() error
 	GetCurve() core.Curve
 	SetCurve(c core.Curve) error
+	SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error
 	FailsafeLimits() (cpuC, gpuC, releaseOffset int)
 	Close() error
 }

@@ -18,6 +18,7 @@ type comJob struct {
 
 // comWorker serializes all COM/WMI calls onto a single OS-thread-locked goroutine.
 type comWorker struct {
+	namespace string
 	jobs      chan comJob
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -25,10 +26,15 @@ type comWorker struct {
 }
 
 func newCOMWorker() (*comWorker, error) {
+	return newCOMWorkerNS(`root\wmi`)
+}
+
+func newCOMWorkerNS(namespace string) (*comWorker, error) {
 	w := &comWorker{
-		jobs:   make(chan comJob),
-		closed: make(chan struct{}),
-		ready:  make(chan error, 1),
+		namespace: namespace,
+		jobs:      make(chan comJob),
+		closed:    make(chan struct{}),
+		ready:     make(chan error, 1),
 	}
 	go w.loop()
 	if err := <-w.ready; err != nil {
@@ -61,7 +67,7 @@ func (w *comWorker) loop() {
 	}
 	defer locator.Release()
 
-	svcRaw, err := oleutil.CallMethod(locator, "ConnectServer", nil, `root\wmi`)
+	svcRaw, err := oleutil.CallMethod(locator, "ConnectServer", nil, w.namespace)
 	if err != nil {
 		w.ready <- err
 		return

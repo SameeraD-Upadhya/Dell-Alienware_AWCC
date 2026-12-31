@@ -153,6 +153,23 @@ func TestServiceSetProfileFromGModeAndInstantSync(t *testing.T) {
 	}
 }
 
+func TestServiceChargeModeSync(t *testing.T) {
+	m := hal.NewMock()
+	mc := hal.NewMockCharge()
+	svc := NewService(m, m.Caps, 5*time.Second, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+	svc.SetChargeBackend(mc)
+
+	if err := svc.SetChargeMode(hal.ChargeModeCustom, 60, 80); err != nil {
+		t.Fatalf("SetChargeMode: %v", err)
+	}
+	st := svc.LatestStatus()
+	if !st.Charge.Supported || st.Charge.Mode != hal.ChargeModeCustom || st.Charge.CustomStart != 60 || st.Charge.CustomStop != 80 {
+		t.Fatalf("expected synced custom charge status, got %+v", st.Charge)
+	}
+}
+
 func TestServiceCallsOnReadOnlyCallback(t *testing.T) {
 	m := hal.NewMock()
 	var awccOn atomic.Bool

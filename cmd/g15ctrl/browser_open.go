@@ -37,13 +37,17 @@ func (a trayDashboardAdapter) Status() (dashboard.StatusPayload, error) {
 		Temps:        st.Temps,
 		RPMs:         st.RPMs,
 		Boosts:       st.Boosts,
+		Charge:       st.Charge,
 	}, nil
 }
-func (a trayDashboardAdapter) SetProfile(id byte) error        { return a.backend.SetProfile(id) }
-func (a trayDashboardAdapter) ToggleGMode() (bool, error)      { return a.backend.ToggleGMode() }
-func (a trayDashboardAdapter) Reset() error                    { return a.backend.Reset() }
-func (a trayDashboardAdapter) GetCurve() core.Curve            { return a.backend.GetCurve() }
-func (a trayDashboardAdapter) SetCurve(c core.Curve) error     { return a.backend.SetCurve(c) }
+func (a trayDashboardAdapter) SetProfile(id byte) error    { return a.backend.SetProfile(id) }
+func (a trayDashboardAdapter) ToggleGMode() (bool, error)  { return a.backend.ToggleGMode() }
+func (a trayDashboardAdapter) Reset() error                { return a.backend.Reset() }
+func (a trayDashboardAdapter) GetCurve() core.Curve        { return a.backend.GetCurve() }
+func (a trayDashboardAdapter) SetCurve(c core.Curve) error { return a.backend.SetCurve(c) }
+func (a trayDashboardAdapter) SetChargeMode(mode hal.ChargeMode, start, stop int) error {
+	return a.backend.SetChargeMode(mode, start, stop)
+}
 func (a trayDashboardAdapter) FailsafeLimits() (int, int, int) { return a.backend.FailsafeLimits() }
 
 type dashboardLauncher struct {

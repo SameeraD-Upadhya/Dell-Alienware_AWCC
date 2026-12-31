@@ -17,6 +17,7 @@ type fakeController struct {
 	gs      bool
 	resets  int
 	curve   core.Curve
+	charge  hal.ChargeStatus
 }
 
 func newFakeController() *fakeController {
@@ -30,6 +31,7 @@ func newFakeController() *fakeController {
 		},
 		profile: 0xA0,
 		curve:   core.DefaultCurve(),
+		charge:  hal.NewMockCharge().Status,
 	}
 }
 
@@ -47,6 +49,7 @@ func (f *fakeController) Status() (StatusPayload, error) {
 		Temps:      map[byte]int{0x01: 60},
 		RPMs:       map[byte]int{0x32: 1800},
 		Boosts:     map[byte]byte{0x32: 0},
+		Charge:     f.charge,
 	}, nil
 }
 func (f *fakeController) SetProfile(id byte) error { f.profile = id; return nil }
@@ -65,8 +68,16 @@ func (f *fakeController) Reset() error {
 	f.gs = false
 	return nil
 }
-func (f *fakeController) GetCurve() core.Curve            { return f.curve }
-func (f *fakeController) SetCurve(c core.Curve) error     { f.curve = c; return nil }
+func (f *fakeController) GetCurve() core.Curve        { return f.curve }
+func (f *fakeController) SetCurve(c core.Curve) error { f.curve = c; return nil }
+func (f *fakeController) SetChargeMode(mode hal.ChargeMode, start, stop int) error {
+	f.charge.Mode = mode
+	if mode == hal.ChargeModeCustom {
+		f.charge.CustomStart = start
+		f.charge.CustomStop = stop
+	}
+	return nil
+}
 func (f *fakeController) FailsafeLimits() (int, int, int) { return 95, 87, 8 }
 
 func TestServerLoopbackAndToken(t *testing.T) {
@@ -292,5 +303,38 @@ func TestServerCurveEndpoint(t *testing.T) {
 	}
 	if !fc.curve.Enabled || len(fc.curve.Points) != 2 {
 		t.Fatalf("curve not updated: %+v", fc.curve)
+	}
+}
+
+func TestServerChargeEndpoint(t *testing.T) {
+	fc := newFakeController()
+	srv, err := NewServer(fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.Close()
+
+	postCharge := func(body string) int {
+		r, _ := http.NewRequest(http.MethodPost, "http://"+srv.Addr()+"/api/charge", strings.NewReader(body))
+		r.Header.Set("Origin", "http://"+srv.Addr())
+		r.Header.Set("X-G15Ctrl-Token", srv.Token())
+		r.Header.Set("Content-Type", "application/json")
+		rs, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs.Body.Close()
+		return rs.StatusCode
+	}
+
+	if code := postCharge(`{"mode":"Bogus"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid mode: got %d, want 400", code)
+	}
+	if code := postCharge(`{"mode":"Custom","custom_start":65,"custom_stop":85}`); code != http.StatusOK {
+		t.Fatalf("valid custom charge: got %d, want 200", code)
+	}
+	if fc.charge.Mode != hal.ChargeModeCustom || fc.charge.CustomStart != 65 || fc.charge.CustomStop != 85 {
+		t.Fatalf("charge not updated: %+v", fc.charge)
 	}
 }
