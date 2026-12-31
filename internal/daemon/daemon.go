@@ -166,8 +166,102 @@ func (s *Service) LatestStatus() Status {
 	return out
 }
 
-// Start resets hardware to safe auto (unless AWCC is already running), then
-// polls telemetry until ctx is canceled.
+// isSafeFirmwareState reports whether hardware is already in a standard
+// firmware-managed profile with GameShift off and all fan boosts at 0.
+func isSafeFirmwareState(b hal.Backend, caps hal.Capabilities) (byte, bool) {
+	prof, err := b.ReadProfile()
+	if err != nil {
+		return 0, false
+	}
+	if prof == hal.ProfileGMode || prof == hal.ProfileCustom {
+		return prof, false
+	}
+	known := caps.BalancedID != 0 && prof == caps.BalancedID
+	if !known {
+		for _, p := range caps.Profiles {
+			if p.ID == prof {
+				known = true
+				break
+			}
+		}
+	}
+	if !known {
+		return prof, false
+	}
+	if caps.HasGameShift {
+		if gs, err := b.ReadGameShift(); err == nil && gs {
+			return prof, false
+		}
+	}
+	if caps.HasBoost {
+		for _, f := range caps.Fans {
+			if bv, err := b.ReadBoost(f.ID); err == nil && bv > 0 {
+				return prof, false
+			}
+		}
+	}
+	return prof, true
+}
+
+// PollNow refreshes telemetry and status immediately.
+func (s *Service) PollNow() {
+	s.pollOnce()
+}
+
+// SetProfile switches to a standard firmware thermal profile, cleanly leaving
+// G-Mode or non-zero fan boost if active, and refreshes status immediately.
+func (s *Service) SetProfile(id byte) error {
+	if s.machine.State() == core.StateReadOnly {
+		return hal.ErrReadOnly
+	}
+	curProf, _ := s.backend.ReadProfile()
+	inGMode := curProf == hal.ProfileGMode
+	if !inGMode && s.caps.HasGameShift {
+		if gs, err := s.backend.ReadGameShift(); err == nil && gs {
+			inGMode = true
+		}
+	}
+	if inGMode {
+		if err := core.ExitGMode(s.backend, s.caps, hal.Snapshot{ProfileID: id}, s.limiter, true); err != nil {
+			return err
+		}
+	} else {
+		if s.caps.HasBoost {
+			var needClear bool
+			for _, f := range s.caps.Fans {
+				if bv, err := s.backend.ReadBoost(f.ID); err == nil && bv > 0 {
+					needClear = true
+					break
+				}
+			}
+			if needClear {
+				if err := s.backend.SetProfile(hal.ProfileCustom); err != nil {
+					return err
+				}
+				for _, f := range s.caps.Fans {
+					if err := s.backend.SetBoost(f.ID, 0); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := s.backend.SetProfile(id); err != nil {
+			return err
+		}
+	}
+	if id == s.caps.BalancedID {
+		_ = s.machine.Transition(core.StateSafeAuto)
+	} else {
+		_ = s.machine.Transition(core.StateProfile)
+	}
+	s.machine.MarkClean()
+	s.PollNow()
+	return nil
+}
+
+// Start syncs the active safe firmware profile (or resets to safe auto if
+// stuck in G-Mode/custom boost) unless AWCC is running, then polls telemetry
+// until ctx is canceled.
 func (s *Service) Start(ctx context.Context) error {
 	if name, running, err := s.awccCheck(); err == nil && running {
 		s.logf("AWCC detected (%s) at startup; entering read-only mode", name)
@@ -176,6 +270,12 @@ func (s *Service) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		_ = s.machine.Transition(core.StateReadOnly)
 		s.notifyReadOnly()
+	} else if prof, safe := isSafeFirmwareState(s.backend, s.caps); safe {
+		s.logf("synced active firmware profile 0x%02X", prof)
+		if prof != s.caps.BalancedID {
+			_ = s.machine.Transition(core.StateProfile)
+		}
+		s.machine.MarkClean()
 	} else {
 		if err := core.SafeReset(s.backend, s.caps); err != nil {
 			s.logf("startup safe reset error: %v", err)
@@ -358,7 +458,18 @@ func (s *Service) Shutdown() {
 	if s.machine.State() == core.StateReadOnly {
 		return
 	}
-	s.logf("shutdown; resetting to safe state")
+	st := s.machine.State()
+	needReset := st == core.StateGMode || st == core.StateCustomBoost || st == core.StateFailsafe
+	if !needReset {
+		if _, safe := isSafeFirmwareState(s.backend, s.caps); !safe {
+			needReset = true
+		}
+	}
+	if !needReset {
+		s.logf("shutdown; preserving active firmware profile")
+		return
+	}
+	s.logf("shutdown; resetting active boost/G-Mode to safe state")
 	if err := core.SafeReset(s.backend, s.caps); err != nil {
 		s.logf("shutdown safe reset error: %v", err)
 	}

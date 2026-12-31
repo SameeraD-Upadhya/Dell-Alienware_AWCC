@@ -120,6 +120,22 @@ func runModeCmd(args []string, out, errOut io.Writer) int {
 		return 0
 	}
 
+	curProf, _ := b.ReadProfile()
+	inGMode := curProf == hal.ProfileGMode
+	if !inGMode && caps.HasGameShift {
+		if gs, err := b.ReadGameShift(); err == nil && gs {
+			inGMode = true
+		}
+	}
+	if inGMode {
+		if err := core.ExitGMode(b, caps, hal.Snapshot{ProfileID: id}, nil, true); err != nil {
+			fmt.Fprintf(errOut, "set profile 0x%02X: %v\n", id, err)
+			return 1
+		}
+		fmt.Fprintf(out, "profile set to 0x%02X (%s)\n", id, profileLabel(caps, id))
+		return 0
+	}
+
 	if err := b.SetProfile(id); err != nil {
 		fmt.Fprintf(errOut, "set profile 0x%02X: %v\n", id, err)
 		return 1

@@ -74,10 +74,82 @@ func TestServiceSuspendAndShutdownReset(t *testing.T) {
 		t.Fatalf("expected suspend reset, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
 	}
 
-	m.Profile = 0xA1
+	m.Profile = hal.ProfileGMode
+	m.GameShift = true
+	_ = svc.Machine().Transition(core.StateGMode)
 	svc.Shutdown()
-	if m.Profile != m.Caps.BalancedID {
-		t.Fatalf("expected shutdown reset, got prof=0x%02X", m.Profile)
+	if m.Profile != m.Caps.BalancedID || m.GameShift {
+		t.Fatalf("expected shutdown reset from G-Mode, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
+	}
+
+	m.Profile = hal.ProfileCustom
+	m.Boosts[0x32] = 50
+	_ = svc.Machine().Transition(core.StateCustomBoost)
+	svc.Shutdown()
+	if m.Profile != m.Caps.BalancedID || m.Boosts[0x32] != 0 {
+		t.Fatalf("expected shutdown reset from CustomBoost, got prof=0x%02X boost=%d", m.Profile, m.Boosts[0x32])
+	}
+}
+
+func TestServicePreservesActiveFirmwareProfileOnStartAndShutdown(t *testing.T) {
+	m := hal.NewMock()
+	m.Caps.Profiles = append(m.Caps.Profiles, hal.Profile{ID: 0xA1, Name: "Performance"})
+	m.Profile = 0xA1
+	m.GameShift = false
+
+	svc := NewService(m, m.Caps, 20*time.Millisecond, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- svc.Start(ctx) }()
+
+	time.Sleep(40 * time.Millisecond)
+	if len(m.WriteCallLog) != 0 {
+		t.Fatalf("expected zero writes on startup for safe firmware profile, got %v", m.WriteCallLog)
+	}
+	if m.Profile != 0xA1 || svc.LatestStatus().Profile != 0xA1 {
+		t.Fatalf("expected synced profile 0xA1, got mock=0x%02X status=0x%02X", m.Profile, svc.LatestStatus().Profile)
+	}
+	if svc.Machine().State() != core.StateProfile || svc.Machine().Dirty() {
+		t.Fatalf("expected clean StateProfile, got state=%s dirty=%t", svc.Machine().State(), svc.Machine().Dirty())
+	}
+
+	svc.Shutdown()
+	if len(m.WriteCallLog) != 0 || m.Profile != 0xA1 {
+		t.Fatalf("expected shutdown to preserve 0xA1 with zero writes, got prof=0x%02X writes=%v", m.Profile, m.WriteCallLog)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Start returned error: %v", err)
+	}
+}
+
+func TestServiceSetProfileFromGModeAndInstantSync(t *testing.T) {
+	m := hal.NewMock()
+	m.Caps.Profiles = append(m.Caps.Profiles, hal.Profile{ID: 0xA1, Name: "Performance"})
+	m.Profile = hal.ProfileGMode
+	m.GameShift = true
+
+	svc := NewService(m, m.Caps, 5*time.Second, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+	_ = svc.Machine().Transition(core.StateGMode)
+
+	if err := svc.SetProfile(0xA1); err != nil {
+		t.Fatalf("SetProfile(0xA1): %v", err)
+	}
+	if m.Profile != 0xA1 || m.GameShift {
+		t.Fatalf("expected 0xA1 with gameshift off, got prof=0x%02X gs=%t", m.Profile, m.GameShift)
+	}
+	st := svc.LatestStatus()
+	if st.Profile != 0xA1 || st.GameShift {
+		t.Fatalf("expected instant status sync to 0xA1, got %+v", st)
+	}
+	if svc.Machine().State() != core.StateProfile || svc.Machine().Dirty() {
+		t.Fatalf("expected clean StateProfile, got state=%s dirty=%t", svc.Machine().State(), svc.Machine().Dirty())
 	}
 }
 
