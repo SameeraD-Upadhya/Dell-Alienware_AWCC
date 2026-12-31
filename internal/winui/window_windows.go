@@ -3,6 +3,7 @@
 package winui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,6 +86,11 @@ func (win *Window) Open(url string, onClosed func()) bool {
 		defer runtime.UnlockOSThread()
 		if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err == nil {
 			defer ole.CoUninitialize()
+		} else {
+			var oleErr *ole.OleError
+			if errors.As(err, &oleErr) && uint32(oleErr.Code()) == 0x00000001 {
+				defer ole.CoUninitialize()
+			}
 		}
 		defer func() {
 			win.mu.Lock()

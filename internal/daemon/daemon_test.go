@@ -170,6 +170,54 @@ func TestServiceChargeModeSync(t *testing.T) {
 	}
 }
 
+func TestServiceInitSyncPopulatesBeforeStart(t *testing.T) {
+	m := hal.NewMock()
+	m.Caps.Profiles = append(m.Caps.Profiles, hal.Profile{ID: 0xA1, Name: "Performance"})
+	m.Profile = 0xA1
+	mc := hal.NewMockCharge()
+	mc.Status.Mode = hal.ChargeModeStandard
+
+	svc := NewService(m, m.Caps, 5*time.Second, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+	svc.SetChargeBackend(mc)
+
+	svc.InitSync()
+	st := svc.LatestStatus()
+	if st.Profile != 0xA1 {
+		t.Fatalf("expected InitSync profile 0xA1, got 0x%02X", st.Profile)
+	}
+	if !st.Charge.Supported || st.Charge.Mode != hal.ChargeModeStandard {
+		t.Fatalf("expected InitSync charge Standard, got %+v", st.Charge)
+	}
+}
+
+func TestServicePollPreservesLastGoodOnTransientError(t *testing.T) {
+	m := hal.NewMock()
+	mc := hal.NewMockCharge()
+	svc := NewService(m, m.Caps, 5*time.Second, func() (string, bool, error) {
+		return "", false, nil
+	}, nil)
+	svc.SetChargeBackend(mc)
+	svc.InitSync()
+
+	// Inject transient failures; last-good profile, temp, and charge must persist.
+	m.FailReadTemp = hal.ErrNotFound
+	mc.FailRead = hal.ErrNotFound
+	svc.PollNow()
+
+	st := svc.LatestStatus()
+	if st.Profile != m.Caps.BalancedID {
+		t.Fatalf("expected preserved profile 0x%02X, got 0x%02X", m.Caps.BalancedID, st.Profile)
+	}
+	if !st.Charge.Supported || st.Charge.Mode != hal.ChargeModeAdaptive {
+		t.Fatalf("expected preserved charge status, got %+v", st.Charge)
+	}
+	if st.Temps[0x01] != 45 {
+		t.Fatalf("expected preserved CPU temp 45, got %d", st.Temps[0x01])
+	}
+}
+
 func TestServiceCallsOnReadOnlyCallback(t *testing.T) {
 	m := hal.NewMock()
 	var awccOn atomic.Bool

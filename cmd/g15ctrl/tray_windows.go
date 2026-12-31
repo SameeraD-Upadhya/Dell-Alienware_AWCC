@@ -156,9 +156,15 @@ func openTrayBackend(logf func(string, ...any)) (tray.Backend, func(), error) {
 	}
 
 	svc := daemon.NewService(b, caps, daemon.DefaultPollInterval, awccCheck, logf)
-	cb := hal.OpenPlatformChargeBackend()
+	cb, cbErr := hal.NewWindowsChargeBackend()
+	if cbErr != nil {
+		logf("warning: charge backend unavailable: %v", cbErr)
+		cb = hal.NoopChargeBackend{}
+	}
 	svc.SetChargeBackend(cb)
 	svc.ConfigureThermal(cfg.Curve, cfg.FailsafeCPUC, cfg.FailsafeGPUC, cfg.FailsafeReleaseOffsetC)
+	// Sync thermal profile and charging state before tray/window open to avoid flicker.
+	svc.InitSync()
 	ctrl := hotkey.NewToggleController(b, caps, svc.Machine(), svc.Limiter(), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = svc.Start(ctx) }()
@@ -231,7 +237,8 @@ func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (
 				return
 			}
 			if toggled {
-				label := "Balanced"
+				wb.svc.PollNow()
+				label := profileLabel(wb.svc.Caps(), wb.svc.LatestStatus().Profile)
 				if entered {
 					label = "G-Mode"
 				}
@@ -255,6 +262,7 @@ func attachTrayHooks(app *tray.App, b tray.Backend, logf func(string, ...any)) (
 		logf("global hotkey registered (vk=0x%02X)", vk)
 	}
 
+	wb.svc.SetOnChanged(app.Refresh)
 	wb.svc.SetOnReadOnly(func() {
 		unregisterKey()
 		app.Refresh()

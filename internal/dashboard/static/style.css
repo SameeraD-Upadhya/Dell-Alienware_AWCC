@@ -282,6 +282,11 @@ html, body {
   opacity: 0.55;
 }
 
+.mode-card.pending {
+  opacity: 0.72;
+  cursor: progress;
+}
+
 .mode-card-btn {
   width: 100%;
   display: flex;
@@ -547,12 +552,24 @@ html, body {
   justify-content: flex-end;
 }
 
-/* Footer status feedback */
+/* Status feedback strip directly below tabs */
 .feedback {
-  margin-top: 14px;
-  min-height: 1.3em;
+  margin-top: 10px;
+  min-height: 1.35em;
   font-size: 0.8rem;
   color: var(--muted);
+}
+
+.feedback.ok {
+  color: var(--text);
+}
+
+.feedback.error {
+  color: #f08080;
+}
+
+:root[data-theme="light"] .feedback.error {
+  color: #b42318;
 }
 
 @media (max-width: 600px) {

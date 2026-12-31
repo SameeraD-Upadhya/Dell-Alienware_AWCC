@@ -264,7 +264,8 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		s.limiter.RecordGMode()
 		s.limiter.RecordWrite()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+		st, _ := s.ctrl.Status()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered, "status": st})
 		return
 	}
 	if err := s.ctrl.SetProfile(body.ID); err != nil {
@@ -272,7 +273,8 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.RecordWrite()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": body.ID})
+	st, _ := s.ctrl.Status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": body.ID, "status": st})
 }
 
 func (s *Server) handleGMode(w http.ResponseWriter, r *http.Request) {
@@ -290,7 +292,8 @@ func (s *Server) handleGMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.RecordGMode()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered})
+	st, _ := s.ctrl.Status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gmode": entered, "status": st})
 }
 
 // handleReset bypasses all rate limits per safety invariant #10.
@@ -303,7 +306,8 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	st, _ := s.ctrl.Status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": st})
 }
 
 func (s *Server) handleCurve(w http.ResponseWriter, r *http.Request) {
@@ -368,7 +372,8 @@ func (s *Server) handleCharge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.RecordWrite()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": body.Mode})
+	st, _ := s.ctrl.Status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": body.Mode, "status": st})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

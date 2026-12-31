@@ -11,6 +11,31 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 )
 
+const (
+	hrSFalse         uint32 = 0x00000001
+	hrRPCChangedMode uint32 = 0x80010106
+)
+
+// initCOMApartment initializes COM on the current OS thread, tolerating
+// S_FALSE (already initialized in same apartment) and RPC_E_CHANGED_MODE
+// (already initialized in the opposite apartment).
+func initCOMApartment(coinit uint32) (needUninit bool, err error) {
+	err = ole.CoInitializeEx(0, coinit)
+	if err == nil {
+		return true, nil
+	}
+	var oleErr *ole.OleError
+	if errors.As(err, &oleErr) {
+		switch uint32(oleErr.Code()) {
+		case hrSFalse:
+			return true, nil
+		case hrRPCChangedMode:
+			return false, nil
+		}
+	}
+	return false, err
+}
+
 type comJob struct {
 	fn   func(svc *ole.IDispatch) error
 	done chan error
@@ -47,11 +72,14 @@ func (w *comWorker) loop() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+	needUninit, err := initCOMApartment(ole.COINIT_MULTITHREADED)
+	if err != nil {
 		w.ready <- err
 		return
 	}
-	defer ole.CoUninitialize()
+	if needUninit {
+		defer ole.CoUninitialize()
+	}
 
 	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
 	if err != nil {

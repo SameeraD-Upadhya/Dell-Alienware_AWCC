@@ -1,6 +1,5 @@
 (() => {
   const token = new URLSearchParams(window.location.search).get("token") || "";
-  const origin = window.location.origin;
 
   const modeBadge = document.getElementById("mode-badge");
   const pillCpu = document.getElementById("pill-cpu");
@@ -86,10 +85,13 @@
   let lastThermalKey = "";
   let lastChargeKey = "";
   let lastReadOnly = false;
+  let lastStatus = null;
   let curvePoints = [];
   let liveMaxTemp = null;
   let customDraft = { start: 70, stop: 80, dirty: false };
   let chargeBounds = { minStart: 50, maxStart: 95, minStop: 55, maxStop: 100 };
+  let stateSeq = 0;
+  let writeInFlight = false;
 
   // Theme toggle (dark default)
   themeBtn.addEventListener("click", () => {
@@ -113,8 +115,49 @@
     });
   }
 
-  function setFeedback(msg) {
+  function setFeedback(msg, kind = "") {
     feedbackEl.textContent = msg || "";
+    feedbackEl.className = kind ? `feedback ${kind}` : "feedback";
+  }
+
+  function setBusy(busy) {
+    document.body.classList.toggle("busy", busy);
+    for (const card of document.querySelectorAll(".mode-card")) {
+      card.classList.toggle("pending", busy);
+      const btn = card.querySelector(".mode-card-btn");
+      if (btn) btn.disabled = busy || (card.closest("#thermal-cards") !== null && lastReadOnly);
+    }
+    resetBtn.disabled = busy || lastReadOnly;
+    const applyBtn = document.getElementById("custom-apply-btn");
+    if (applyBtn) applyBtn.disabled = busy;
+    curveSaveBtn.disabled = busy || lastReadOnly;
+  }
+
+  async function runAction(pendingLabel, fn, successLabel) {
+    if (writeInFlight) return;
+    writeInFlight = true;
+    stateSeq++;
+    setBusy(true);
+    setFeedback(pendingLabel);
+    try {
+      const res = await fn();
+      if (res && res.status) {
+        renderStatus(res.status);
+      }
+      if (typeof successLabel === "function") {
+        setFeedback(successLabel(res), "ok");
+      } else if (successLabel) {
+        setFeedback(successLabel, "ok");
+      }
+    } catch (err) {
+      setFeedback(err.message || "Request failed", "error");
+      if (lastStatus) {
+        renderStatus(lastStatus);
+      }
+    } finally {
+      writeInFlight = false;
+      setBusy(false);
+    }
   }
 
   function labelForProfile(st, id) {
@@ -134,7 +177,6 @@
     };
     if (body !== null) {
       opts.headers["Content-Type"] = "application/json";
-      opts.headers["Origin"] = origin;
       opts.body = JSON.stringify(body);
     }
     const resp = await fetch(path, opts);
@@ -197,18 +239,20 @@
 
       body.append(titleRow, desc);
       btn.append(icon, body);
-      btn.addEventListener("click", async () => {
-        try {
-          if (p.ID === 0xAB) {
-            const res = await api("/api/gmode", "POST", {});
-            setFeedback(res.gmode ? "G-Mode enabled" : "G-Mode disabled");
-          } else {
-            await api("/api/profile", "POST", { id: p.ID });
-            setFeedback(`Thermal mode set to ${labelForProfile(st, p.ID)}`);
-          }
-          await poll();
-        } catch (err) {
-          setFeedback(err.message);
+      btn.addEventListener("click", () => {
+        if (p.ID === 0xAB) {
+          runAction(
+            "Toggling G-Mode…",
+            () => api("/api/gmode", "POST", {}),
+            (res) => (res && res.gmode ? "G-Mode enabled" : "G-Mode disabled")
+          );
+        } else {
+          const name = labelForProfile(lastStatus || st, p.ID);
+          runAction(
+            `Switching to ${name}…`,
+            () => api("/api/profile", "POST", { id: p.ID }),
+            `Thermal mode set to ${name}`
+          );
         }
       });
 
@@ -262,24 +306,29 @@
       body.append(titleRow, desc);
       btn.append(icon, body);
 
-      btn.addEventListener("click", async () => {
-        try {
-          if (mode === "Custom") {
-            const payload = {
-              mode: "Custom",
-              custom_start: customDraft.start,
-              custom_stop: customDraft.stop,
-            };
-            await api("/api/charge", "POST", payload);
-            customDraft.dirty = false;
-            setFeedback(`Charging mode set to Custom (${customDraft.start}–${customDraft.stop}%)`);
-          } else {
-            await api("/api/charge", "POST", { mode });
-            setFeedback(`Charging mode set to ${meta.title}`);
-          }
-          await poll();
-        } catch (err) {
-          setFeedback(err.message);
+      btn.addEventListener("click", () => {
+        if (mode === "Custom") {
+          const start = customDraft.start;
+          const stop = customDraft.stop;
+          runAction(
+            `Applying Custom (${start}–${stop}%)…`,
+            async () => {
+              const res = await api("/api/charge", "POST", {
+                mode: "Custom",
+                custom_start: start,
+                custom_stop: stop,
+              });
+              customDraft.dirty = false;
+              return res;
+            },
+            `Charging mode set to Custom (${start}–${stop}%)`
+          );
+        } else {
+          runAction(
+            `Setting charging mode to ${meta.title}…`,
+            () => api("/api/charge", "POST", { mode }),
+            `Charging mode set to ${meta.title}`
+          );
         }
       });
 
@@ -351,19 +400,22 @@
           stopLbl.textContent = `${e}%`;
         });
 
-        applyBtn.addEventListener("click", async () => {
-          try {
-            await api("/api/charge", "POST", {
-              mode: "Custom",
-              custom_start: customDraft.start,
-              custom_stop: customDraft.stop,
-            });
-            customDraft.dirty = false;
-            setFeedback(`Custom thresholds saved (${customDraft.start}–${customDraft.stop}%)`);
-            await poll();
-          } catch (err) {
-            setFeedback(err.message);
-          }
+        applyBtn.addEventListener("click", () => {
+          const start = customDraft.start;
+          const stop = customDraft.stop;
+          runAction(
+            `Saving Custom (${start}–${stop}%)…`,
+            async () => {
+              const res = await api("/api/charge", "POST", {
+                mode: "Custom",
+                custom_start: start,
+                custom_stop: stop,
+              });
+              customDraft.dirty = false;
+              return res;
+            },
+            `Custom thresholds saved (${start}–${stop}%)`
+          );
         });
       }
 
@@ -487,31 +539,28 @@
     renderCurveSVG();
   });
 
-  curveSaveBtn.addEventListener("click", async () => {
-    try {
-      const payload = {
-        enabled: curveEnabledEl.checked,
-        points: curvePoints.map((p) => ({ temp_c: Number(p.temp_c), boost: Number(p.boost) })),
-      };
-      await api("/api/curve", "POST", payload);
-      setFeedback(payload.enabled ? "Fan curve saved and enabled" : "Fan curve saved (disabled)");
-      await poll();
-    } catch (err) {
-      setFeedback(err.message);
-    }
+  curveSaveBtn.addEventListener("click", () => {
+    const payload = {
+      enabled: curveEnabledEl.checked,
+      points: curvePoints.map((p) => ({ temp_c: Number(p.temp_c), boost: Number(p.boost) })),
+    };
+    runAction(
+      "Saving fan curve…",
+      () => api("/api/curve", "POST", payload),
+      payload.enabled ? "Fan curve saved and enabled" : "Fan curve saved (disabled)"
+    );
   });
 
-  resetBtn.addEventListener("click", async () => {
-    try {
-      await api("/api/reset", "POST", {});
-      setFeedback("Reset to Safe Auto (Balanced)");
-      await poll();
-    } catch (err) {
-      setFeedback(err.message);
-    }
+  resetBtn.addEventListener("click", () => {
+    runAction(
+      "Resetting to Safe Auto…",
+      () => api("/api/reset", "POST", {}),
+      "Reset to Safe Auto (Balanced)"
+    );
   });
 
   function renderStatus(st) {
+    lastStatus = st;
     const inGMode = st.profile === 0xAB;
     lastReadOnly = Boolean(st.read_only);
     modeBadge.textContent = labelForProfile(st, st.profile);
@@ -624,11 +673,16 @@
   setInterval(poll, 2000);
 
   async function poll() {
+    if (writeInFlight) return;
+    const seq = stateSeq;
     try {
       const st = await api("/api/status");
+      if (writeInFlight || seq !== stateSeq) return;
       renderStatus(st);
     } catch (err) {
-      setFeedback(`Status error: ${err.message}`);
+      if (!writeInFlight && seq === stateSeq) {
+        setFeedback(`Status error: ${err.message}`, "error");
+      }
     }
   }
 })();
