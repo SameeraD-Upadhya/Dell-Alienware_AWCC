@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/go-ole/go-ole"
@@ -59,6 +61,7 @@ func readWindowsPowerStatus() (pct int, acOnline, charging bool) {
 // WindowsChargeBackend manages Dell battery charging modes via
 // root\dcim\sysman\biosattributes (verified on Dell G15 5530 BIOS 1.37.0).
 type WindowsChargeBackend struct {
+	opMu   sync.Mutex
 	worker *comWorker
 	caps   ChargeCapabilities
 }
@@ -78,14 +81,18 @@ func OpenPlatformChargeBackend() ChargeBackend {
 func NewWindowsChargeBackend() (ChargeBackend, error) {
 	w, err := newCOMWorkerNS(dellBIOSNamespace)
 	if err != nil {
-		return NoopChargeBackend{}, nil
+		return nil, fmt.Errorf("connect %s: %w", dellBIOSNamespace, err)
 	}
 
 	b := &WindowsChargeBackend{worker: w}
 	st, err := b.readBIOS()
-	if err != nil || !st.Supported {
+	if err != nil {
 		_ = w.Close()
-		return NoopChargeBackend{}, nil
+		return nil, fmt.Errorf("read BIOS charging config: %w", err)
+	}
+	if !st.Supported {
+		_ = w.Close()
+		return nil, fmt.Errorf("PrimaryBattChargeCfg not exposed on this firmware")
 	}
 	b.caps = ChargeCapabilities{
 		Supported: true,
@@ -99,6 +106,8 @@ func NewWindowsChargeBackend() (ChargeBackend, error) {
 }
 
 func (b *WindowsChargeBackend) ReadCharge() (ChargeStatus, error) {
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
 	st, err := b.readBIOS()
 	if err != nil {
 		return ChargeStatus{}, err
@@ -148,6 +157,10 @@ func (b *WindowsChargeBackend) readBIOS() (ChargeStatus, error) {
 				_ = posV.Clear()
 			}
 			st.Supported = len(st.Modes) > 0
+			if !st.Supported && b.caps.Supported {
+				st.Modes = append([]ChargeMode(nil), b.caps.Modes...)
+				st.Supported = true
+			}
 			return nil
 		}); err != nil {
 			return err
@@ -205,6 +218,8 @@ func (b *WindowsChargeBackend) readBIOS() (ChargeStatus, error) {
 }
 
 func (b *WindowsChargeBackend) SetChargeMode(mode ChargeMode, customStart, customStop int) error {
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
 	if err := ValidateChargeRequest(b.caps, mode, customStart, customStop); err != nil {
 		return err
 	}
@@ -215,16 +230,26 @@ func (b *WindowsChargeBackend) SetChargeMode(mode ChargeMode, customStart, custo
 
 	// PrimaryBattChargeCfg must be set to Custom before CustomChargeStart/Stop
 	// because firmware marks those attributes ReadOnlyIfNot:PrimaryBattChargeCfg=Custom.
+	modeSwitched := false
 	if cur.Mode != mode {
 		if err := b.setAttr(attrChargeCfg, string(mode)); err != nil {
 			return fmt.Errorf("set %s=%s: %w", attrChargeCfg, mode, err)
 		}
+		modeSwitched = true
 	}
 
 	if mode == ChargeModeCustom {
+		setWithRetry := func(attr, val string) error {
+			err := b.setAttr(attr, val)
+			if err != nil && modeSwitched {
+				time.Sleep(150 * time.Millisecond)
+				err = b.setAttr(attr, val)
+			}
+			return err
+		}
 		writeStop := func() error {
 			if customStop != cur.CustomStop {
-				if err := b.setAttr(attrCustomStop, strconv.Itoa(customStop)); err != nil {
+				if err := setWithRetry(attrCustomStop, strconv.Itoa(customStop)); err != nil {
 					return fmt.Errorf("set %s=%d: %w", attrCustomStop, customStop, err)
 				}
 			}
@@ -232,7 +257,7 @@ func (b *WindowsChargeBackend) SetChargeMode(mode ChargeMode, customStart, custo
 		}
 		writeStart := func() error {
 			if customStart != cur.CustomStart {
-				if err := b.setAttr(attrCustomStart, strconv.Itoa(customStart)); err != nil {
+				if err := setWithRetry(attrCustomStart, strconv.Itoa(customStart)); err != nil {
 					return fmt.Errorf("set %s=%d: %w", attrCustomStart, customStart, err)
 				}
 			}
@@ -353,10 +378,10 @@ func execSetAttribute(inst *ole.IDispatch, name, value string, secHandle []byte)
 	if _, err := oleutil.PutProperty(spawn, "AttributeValue", value); err != nil {
 		return 0, err
 	}
-	if _, err := oleutil.PutProperty(spawn, "SecType", uint32(0)); err != nil {
+	if _, err := oleutil.PutProperty(spawn, "SecType", int32(0)); err != nil {
 		return 0, err
 	}
-	if _, err := oleutil.PutProperty(spawn, "SecHndCount", uint32(0)); err != nil {
+	if _, err := oleutil.PutProperty(spawn, "SecHndCount", int32(0)); err != nil {
 		return 0, err
 	}
 	if secHandle != nil {

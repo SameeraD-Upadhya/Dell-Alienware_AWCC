@@ -38,7 +38,12 @@ type Service struct {
 	savedFS      hal.Snapshot
 	onReadOnly   func()
 	onWritable   func()
+	onChanged    func()
 	awccProcess  string
+
+	pollMu    sync.Mutex
+	initDone  bool
+	pollCount uint64
 
 	mu     sync.RWMutex
 	latest Status
@@ -92,13 +97,17 @@ func (s *Service) SetChargeBackend(cb hal.ChargeBackend) {
 
 // SetChargeMode applies a battery charging mode and refreshes status immediately.
 func (s *Service) SetChargeMode(mode hal.ChargeMode, customStart, customStop int) error {
+	s.pollMu.Lock()
 	s.mu.RLock()
 	cb := s.charge
 	s.mu.RUnlock()
 	if err := cb.SetChargeMode(mode, customStart, customStop); err != nil {
+		s.pollMu.Unlock()
 		return err
 	}
-	s.PollNow()
+	s.pollLocked(true)
+	s.pollMu.Unlock()
+	s.notifyChanged()
 	return nil
 }
 
@@ -148,6 +157,23 @@ func (s *Service) SetOnWritable(fn func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onWritable = fn
+}
+
+// SetOnChanged registers a callback invoked after an explicit state mutation
+// or forced PollNow so UI/tray views refresh immediately.
+func (s *Service) SetOnChanged(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChanged = fn
+}
+
+func (s *Service) notifyChanged() {
+	s.mu.RLock()
+	fn := s.onChanged
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (s *Service) notifyReadOnly() {
@@ -231,15 +257,18 @@ func isSafeFirmwareState(b hal.Backend, caps hal.Capabilities) (byte, bool) {
 	return prof, true
 }
 
-// PollNow refreshes telemetry and status immediately.
+// PollNow refreshes telemetry (including charging state) immediately.
 func (s *Service) PollNow() {
-	s.pollOnce()
+	s.pollOnce(true)
+	s.notifyChanged()
 }
 
 // SetProfile switches to a standard firmware thermal profile, cleanly leaving
 // G-Mode or non-zero fan boost if active, and refreshes status immediately.
 func (s *Service) SetProfile(id byte) error {
+	s.pollMu.Lock()
 	if s.machine.State() == core.StateReadOnly {
+		s.pollMu.Unlock()
 		return hal.ErrReadOnly
 	}
 	curProf, _ := s.backend.ReadProfile()
@@ -251,6 +280,7 @@ func (s *Service) SetProfile(id byte) error {
 	}
 	if inGMode {
 		if err := core.ExitGMode(s.backend, s.caps, hal.Snapshot{ProfileID: id}, s.limiter, true); err != nil {
+			s.pollMu.Unlock()
 			return err
 		}
 	} else {
@@ -264,16 +294,19 @@ func (s *Service) SetProfile(id byte) error {
 			}
 			if needClear {
 				if err := s.backend.SetProfile(hal.ProfileCustom); err != nil {
+					s.pollMu.Unlock()
 					return err
 				}
 				for _, f := range s.caps.Fans {
 					if err := s.backend.SetBoost(f.ID, 0); err != nil {
+						s.pollMu.Unlock()
 						return err
 					}
 				}
 			}
 		}
 		if err := s.backend.SetProfile(id); err != nil {
+			s.pollMu.Unlock()
 			return err
 		}
 	}
@@ -283,14 +316,21 @@ func (s *Service) SetProfile(id byte) error {
 		_ = s.machine.Transition(core.StateProfile)
 	}
 	s.machine.MarkClean()
-	s.PollNow()
+	s.pollLocked(false)
+	s.pollMu.Unlock()
+	s.notifyChanged()
 	return nil
 }
 
-// Start syncs the active safe firmware profile (or resets to safe auto if
-// stuck in G-Mode/custom boost) unless AWCC is running, then polls telemetry
-// until ctx is canceled.
-func (s *Service) Start(ctx context.Context) error {
+// InitSync runs the initial AWCC check, safe firmware profile sync (or reset
+// if stuck in G-Mode/custom boost), and a full initial telemetry + charge poll.
+// Calling it synchronously before opening UI prevents startup flicker.
+func (s *Service) InitSync() {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	if s.initDone {
+		return
+	}
 	if name, running, err := s.awccCheck(); err == nil && running {
 		s.logf("AWCC detected (%s) at startup; entering read-only mode", name)
 		s.mu.Lock()
@@ -310,8 +350,14 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		s.machine.MarkClean()
 	}
+	s.pollLocked(true)
+	s.initDone = true
+}
 
-	s.pollOnce()
+// Start runs InitSync (if not already called), then polls telemetry until ctx
+// is canceled.
+func (s *Service) Start(ctx context.Context) error {
+	s.InitSync()
 
 	ticker := time.NewTicker(s.pollInterval)
 	defer ticker.Stop()
@@ -322,7 +368,7 @@ func (s *Service) Start(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			s.checkAWCC()
-			s.pollOnce()
+			s.pollOnce(false)
 		}
 	}
 }
@@ -364,22 +410,48 @@ func (s *Service) checkAWCC() {
 	s.notifyReadOnly()
 }
 
-func (s *Service) pollOnce() {
+func (s *Service) pollOnce(forceCharge bool) {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
+	s.pollLocked(forceCharge)
+}
+
+func (s *Service) pollLocked(forceCharge bool) {
 	s.mu.RLock()
 	awccProc := s.awccProcess
 	cb := s.charge
 	s.mu.RUnlock()
+
+	prev := s.LatestStatus()
 	st := Status{
+		Profile:     prev.Profile,
+		GameShift:   prev.GameShift,
 		ReadOnly:    s.machine.State() == core.StateReadOnly,
 		AWCCProcess: awccProc,
-		Temps:       make(map[byte]int, len(s.caps.Sensors)),
-		RPMs:        make(map[byte]int, len(s.caps.Fans)),
-		Boosts:      make(map[byte]byte, len(s.caps.Fans)),
-		Charge:      hal.ChargeStatus{BatteryPct: -1},
+		Temps:       prev.Temps,
+		RPMs:        prev.RPMs,
+		Boosts:      prev.Boosts,
+		Charge:      prev.Charge,
 	}
-	if ch, err := cb.ReadCharge(); err == nil {
-		st.Charge = ch
+	if st.Temps == nil {
+		st.Temps = make(map[byte]int, len(s.caps.Sensors))
 	}
+	if st.RPMs == nil {
+		st.RPMs = make(map[byte]int, len(s.caps.Fans))
+	}
+	if st.Boosts == nil {
+		st.Boosts = make(map[byte]byte, len(s.caps.Fans))
+	}
+
+	if forceCharge || s.pollCount%3 == 0 || !prev.Charge.Supported {
+		if ch, err := cb.ReadCharge(); err == nil {
+			if ch.Supported || !prev.Charge.Supported {
+				st.Charge = ch
+			}
+		}
+	}
+	s.pollCount++
+
 	if prof, err := s.backend.ReadProfile(); err == nil {
 		st.Profile = prof
 	}
@@ -484,7 +556,7 @@ func (s *Service) HandleResume() {
 	if caps, err := s.backend.Discover(); err == nil {
 		s.caps = caps
 	}
-	s.pollOnce()
+	s.pollOnce(true)
 }
 
 func (s *Service) Shutdown() {

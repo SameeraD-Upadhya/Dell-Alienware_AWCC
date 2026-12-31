@@ -22,7 +22,7 @@ func TestDaemonSoakMemoryAndGoroutines(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		m.Temps[0x01] = 55 + (i % 25)
 		m.Temps[0x06] = 45 + (i % 20)
-		svc.pollOnce()
+		svc.pollOnce(false)
 		_ = svc.LatestStatus()
 	}
 
@@ -34,7 +34,7 @@ func TestDaemonSoakMemoryAndGoroutines(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		m.Temps[0x01] = 50 + (i % 35)
 		m.Temps[0x06] = 40 + (i % 30)
-		svc.pollOnce()
+		svc.pollOnce(false)
 		_ = svc.LatestStatus()
 	}
 

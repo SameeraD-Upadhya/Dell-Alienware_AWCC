@@ -213,11 +213,16 @@ func TestServerControlEndpointsAndRateLimit(t *testing.T) {
 		return resp
 	}
 
-	// Valid profile switch.
+	// Valid profile switch returns fresh status payload.
 	r := post("/api/profile", `{"id":161}`) // 0xA1
+	var profResp map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&profResp)
 	r.Body.Close()
 	if r.StatusCode != http.StatusOK || fc.profile != 0xA1 {
 		t.Fatalf("profile switch: status=%d profile=0x%02X", r.StatusCode, fc.profile)
+	}
+	if _, ok := profResp["status"].(map[string]any); !ok {
+		t.Fatalf("expected fresh status in /api/profile response, got %v", profResp)
 	}
 
 	// Immediate second write is rate limited (429).
@@ -315,7 +320,7 @@ func TestServerChargeEndpoint(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	postCharge := func(body string) int {
+	postCharge := func(body string) (int, map[string]any) {
 		r, _ := http.NewRequest(http.MethodPost, "http://"+srv.Addr()+"/api/charge", strings.NewReader(body))
 		r.Header.Set("Origin", "http://"+srv.Addr())
 		r.Header.Set("X-G15Ctrl-Token", srv.Token())
@@ -324,17 +329,23 @@ func TestServerChargeEndpoint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rs.Body.Close()
-		return rs.StatusCode
+		defer rs.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(rs.Body).Decode(&out)
+		return rs.StatusCode, out
 	}
 
-	if code := postCharge(`{"mode":"Bogus"}`); code != http.StatusBadRequest {
+	if code, _ := postCharge(`{"mode":"Bogus"}`); code != http.StatusBadRequest {
 		t.Fatalf("invalid mode: got %d, want 400", code)
 	}
-	if code := postCharge(`{"mode":"Custom","custom_start":65,"custom_stop":85}`); code != http.StatusOK {
+	code, resp := postCharge(`{"mode":"Custom","custom_start":65,"custom_stop":85}`)
+	if code != http.StatusOK {
 		t.Fatalf("valid custom charge: got %d, want 200", code)
 	}
 	if fc.charge.Mode != hal.ChargeModeCustom || fc.charge.CustomStart != 65 || fc.charge.CustomStop != 85 {
 		t.Fatalf("charge not updated: %+v", fc.charge)
+	}
+	if _, ok := resp["status"].(map[string]any); !ok {
+		t.Fatalf("expected fresh status in /api/charge response, got %v", resp)
 	}
 }

@@ -104,6 +104,7 @@ func (c *ToggleController) HandlePress() (bool, bool, error) {
 		} else {
 			_ = c.machine.Transition(core.StateProfile)
 		}
+		c.machine.MarkClean()
 		return false, true, nil
 	}
 
